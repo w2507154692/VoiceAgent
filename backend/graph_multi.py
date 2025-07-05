@@ -206,10 +206,10 @@ async def main():
 
 async def main_test():
     # 构造初始消息（用户问题）
-    messages = [HumanMessage(content="学院最近的新闻有哪些,并简单介绍一下学院的高岚老师")]
+    messages = [HumanMessage(content="信工学院的教授都有谁，以及学院最近的新闻有哪些")]
     # 迭代输出模型回复
     async for type, chunk in arun_test(messages):
-        if type == "text":
+        if type == "values":
             print(chunk, end="", flush=True)
     print()
 

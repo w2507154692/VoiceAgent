@@ -1,3 +1,4 @@
 backend/venv/
 .idea/
 backend/__pycache__
+backend/playground/test.py
