@@ -9,6 +9,7 @@ from requests import post
 from fastapi import APIRouter
 from fastapi.responses import StreamingResponse
 import asyncio
+import json
 
 # 设置主 LLM 模型名称
 LLM_MODEL = "Qwen3-32B-AWQ"
@@ -157,6 +158,8 @@ async def getQuotes(state: VAState):
         user_message = ""
     decisions = state["decision"]
 
+    all_quotes = []
+
     if len(decisions) >= 2:
         substatements_result = await substatement_llm.ainvoke([SystemMessage(content=substatement_system_promt), user_message])
         substatements = substatements_result.substatements
@@ -166,14 +169,18 @@ async def getQuotes(state: VAState):
                 quotes = request(decision, substatements[i])
                 i += 1
                 for quote in quotes:
-                    state["quotes"].append(quote)
+                    all_quotes.append(quote)
+                return {"quotes": all_quotes}
     else:
         decision = decisions[0]
         if decision != "None":
             quotes = request(decision, user_message)
             for quote in quotes:
-                state["quotes"].append(quote)
+                all_quotes.append(quote)
+            return {"quotes": all_quotes}
     # print(state["quotes"], end="\n")
+
+
 
 # 生成结果
 async def chat(state: VAState):
@@ -232,8 +239,7 @@ async def arun(messages) -> AsyncGenerator[tuple[str, str], None]:
             if info["langgraph_node"] == "chat":
                 yield ("text", chunk.content)
         elif mode == "updates":
-            if "chat" in chunk:
-                yield ("message", chunk["chat"]["output"])
+            yield ("updates", chunk)
 
 class MessageItem(BaseModel):
     role: str
@@ -244,6 +250,22 @@ class ChatRequest(BaseModel):
     history: List[MessageItem]
 
 router = APIRouter()
+
+def safe_json(obj):
+    """递归地把对象转成可被json.dumps序列化的dict/str"""
+    if isinstance(obj, dict):
+        return {k: safe_json(v) for k, v in obj.items()}
+    elif isinstance(obj, list):
+        return [safe_json(v) for v in obj]
+    elif hasattr(obj, "dict"):  # Pydantic/BaseModel
+        return obj.dict()
+    elif hasattr(obj, "__dict__"):  # 普通自定义class
+        return {k: safe_json(v) for k, v in obj.__dict__.items() if not k.startswith('_')}
+    elif hasattr(obj, "__str__"):
+        return str(obj)
+    else:
+        return obj
+
 @router.post("/api/chat")
 async def chat_stream(request : ChatRequest):
     message = request.message
@@ -268,8 +290,10 @@ async def chat_stream(request : ChatRequest):
     async def event_generator():
         async for type, chunk in arun(messages):
             if type == "text":
-                print(chunk, end="")
-                yield chunk
+                # print(chunk, end="")
+                yield json.dumps(["text", chunk], ensure_ascii=False) + '\n<<<END>>>\n'
+            elif type == "values":
+                yield json.dumps(["langgraph", safe_json(chunk)], ensure_ascii=False) + '\n<<<END>>>\n'
 
     return StreamingResponse(event_generator(), media_type="text/plain")
 

@@ -24,6 +24,22 @@
         <div class="message-content">
           <div class="message-text">{{ message.content }}</div>
           <div class="message-time">{{ formatTime(message.timestamp) }}</div>
+          <!-- assistant 消息显示 langgraph 折叠框（无论是否已加载） -->
+          <template v-if="message.role === 'assistant'">
+            <button class="langgraph-toggle" @click="langgraphCollapse[message.id] = !langgraphCollapse[message.id]">
+              {{ langgraphCollapse[message.id] ? '收起 LangGraph 信息' : '展开 LangGraph 信息' }}
+            </button>
+            <transition name="fade">
+              <div v-show="langgraphCollapse[message.id]" class="langgraph-box">
+                <template v-if="message.langgraph && message.langgraph.loading">
+                  <span>LangGraph 加载中...</span>
+                </template>
+                <template v-else>
+                  <pre>{{ JSON.stringify(message.langgraph, null, 2) }}</pre>
+                </template>
+              </div>
+            </transition>
+          </template>
         </div>
       </div>
 
@@ -83,6 +99,7 @@ interface Message {
   role: 'user' | 'assistant'
   content: string
   timestamp: number
+  langgraph?: any // 新增：langgraph 信息
 }
 
 // 响应式数据
@@ -91,6 +108,9 @@ const inputMessage = ref('')
 const isLoading = ref(false)
 const chatContainer = ref<HTMLElement>()
 const textarea = ref<HTMLTextAreaElement>()
+
+// langgraph 折叠状态，key 为 message id
+const langgraphCollapse = ref<Record<string, boolean>>({})
 
 // // 发送消息到后端API
 // const sendMessageToAPI = async (message: string): Promise<string> => {
@@ -134,37 +154,53 @@ const stopStream = () => {
 }
 
 // 发送消息到后端API（流式，支持chunk和停止）
-const sendMessageToAPIStream = async (message: string, onChunk: (chunk: string) => void): Promise<void> => {
+const sendMessageToAPIStream = async (
+  message: string,
+  onChunk: (chunk: string) => void,
+  onLanggraph?: (info: any) => void
+): Promise<void> => {
   try {
     isStopped.value = false
     const response = await fetch('http://localhost:8000/api/chat', {
       method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-      },
+      headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
-        message: message,
+        message,
         history: messages.value.map(msg => ({
           role: msg.role,
           content: msg.content
         }))
       })
     })
-    if (!response.ok) {
-      throw new Error(`HTTP error! status: ${response.status}`)
-    }
-    // 处理流式响应，每个chunk直接输出
+    if (!response.ok) throw new Error(`HTTP error! status: ${response.status}`)
     const reader = response.body?.getReader()
     if (!reader) return
     stopStreamController = reader
     const decoder = new TextDecoder('utf-8')
     let done = false
+    let rest = ''
     while (!done && !isStopped.value) {
       const { value, done: doneReading } = await reader.read()
       done = doneReading
       if (value) {
-        const chunk = decoder.decode(value, { stream: true })
-        onChunk(chunk)
+        rest += decoder.decode(value, { stream: true })
+        let lines = rest.split('\n<<<END>>>\n')
+        rest = lines.pop() || ''
+        for (const line of lines) {
+          if (!line.trim()) continue
+          try {
+            const arr = JSON.parse(line)
+            if (Array.isArray(arr) && arr.length >= 2) {
+              if (arr[0] === 'text') {
+                onChunk(arr[1])
+              } else if (arr[0] === 'langgraph' && onLanggraph) {
+                onLanggraph(arr[1])
+              }
+            }
+          } catch (e) {
+            // 不是有效JSON，忽略
+          }
+        }
       }
     }
     stopStreamController = null
@@ -189,21 +225,28 @@ const sendMessage = async () => {
 
   isLoading.value = true
 
-  // 新建AI消息并流式追加内容
-  messages.value.push({
+  // 新建AI消息并流式追加内容，langgraph 初始为 { loading: true }
+  const assistantMsg: Message = {
     id: (Date.now() + 1).toString(),
     role: 'assistant',
     content: '',
-    timestamp: Date.now()
-  })
+    timestamp: Date.now(),
+    langgraph: { loading: true }
+  }
+  messages.value.push(assistantMsg)
 
   try {
-    await sendMessageToAPIStream(currentInput, async (token) => {
-      // 直接操作数组最后一个元素
-      messages.value[messages.value.length - 1].content += token
-      await nextTick()
-      scrollToBottom()
-    })
+    await sendMessageToAPIStream(
+      currentInput,
+      async (token) => {
+        messages.value[messages.value.length - 1].content += token
+        await nextTick()
+        scrollToBottom()
+      },
+      (info) => {
+        assistantMsg.langgraph = info
+      }
+    )
   } catch (error) {
     messages.value[messages.value.length - 1].content += '\n（流式输出失败）'
   } finally {
@@ -567,5 +610,37 @@ textarea:disabled {
   .message-content {
     max-width: 85%;
   }
+}
+
+.langgraph-toggle {
+  margin-top: 8px;
+  background: #f1f3f4;
+  color: #333;
+  border: 1px solid #e0e0e0;
+  border-radius: 6px;
+  padding: 4px 10px;
+  font-size: 13px;
+  cursor: pointer;
+  transition: background 0.2s;
+}
+.langgraph-toggle:hover {
+  background: #e0e7ef;
+}
+.langgraph-box {
+  margin-top: 8px;
+  background: #272822;
+  color: #f8f8f2;
+  border-radius: 6px;
+  padding: 10px;
+  font-size: 13px;
+  overflow-x: auto;
+  max-width: 420px;
+  box-shadow: 0 2px 8px rgba(0,0,0,0.08);
+}
+.fade-enter-active, .fade-leave-active {
+  transition: opacity 0.2s;
+}
+.fade-enter-from, .fade-leave-to {
+  opacity: 0;
 }
 </style>
