@@ -1,0 +1,512 @@
+<template>
+  <div class="chat-dialog">
+    <div class="chat-header">
+      <h2>RAG 模型</h2>
+      <button @click="clearChat" class="clear-btn">清空对话</button>
+    </div>
+
+    <div class="chat-container" ref="chatContainer">
+      <!-- 空状态提示 -->
+      <div v-if="messages.length === 0" class="empty-state">
+        <div class="empty-icon">💬</div>
+        <p>这里是文字聊天~</p>
+      </div>
+
+      <!-- 消息列表 -->
+      <div v-for="message in messages" :key="message.id" class="message" :class="message.role">
+        <div class="message-avatar">
+          <span v-if="message.role === 'user'">👤</span>
+          <span v-else>🤖</span>
+        </div>
+        <div class="message-content">
+          <div class="message-text">{{ message.content }}</div>
+          <div class="message-time">{{ formatTime(message.timestamp) }}</div>
+        </div>
+      </div>
+
+      <!-- 加载状态 -->
+      <div v-if="isLoading" class="message assistant">
+        <div class="message-avatar">🤖</div>
+        <div class="message-content">
+          <div class="message-text loading">
+            <div class="typing-indicator">
+              <span></span>
+              <span></span>
+              <span></span>
+            </div>
+            AI正在思考中...
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- 输入区域 -->
+    <div class="input-area">
+      <div class="input-container">
+        <textarea 
+          v-model="inputMessage" 
+          @keydown.enter.prevent="handleEnter"
+          @input="adjustTextareaHeight"
+          ref="textarea"
+          placeholder="输入你的问题..."
+          rows="1"
+          :disabled="isLoading"
+        ></textarea>
+        <button 
+          @click="sendMessage" 
+          :disabled="!inputMessage.trim() || isLoading"
+          class="send-btn"
+        >
+          <span v-if="!isLoading">发送</span>
+          <span v-else>...</span>
+        </button>
+      </div>
+    </div>
+  </div>
+</template>
+
+<script setup lang="ts">
+import { ref, nextTick, onMounted } from 'vue'
+
+// 定义组件名称（用于调试）
+defineOptions({
+  name: 'ChatDialog'
+})
+
+// 消息接口定义
+interface Message {
+  id: string
+  role: 'user' | 'assistant'
+  content: string
+  timestamp: number
+}
+
+// 响应式数据
+const messages = ref<Message[]>([])
+const inputMessage = ref('')
+const isLoading = ref(false)
+const chatContainer = ref<HTMLElement>()
+const textarea = ref<HTMLTextAreaElement>()
+
+// 发送消息到后端API
+const sendMessageToAPI = async (message: string): Promise<string> => {
+  try {
+    const response = await fetch('/api/chat', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({
+        message: message,
+        history: messages.value.map(msg => ({
+          role: msg.role,
+          content: msg.content
+        }))
+      })
+    })
+
+    if (!response.ok) {
+      throw new Error(`HTTP error! status: ${response.status}`)
+    }
+
+    const data = await response.json()
+    return data.reply || '抱歉，我暂时无法回答这个问题。'
+  } catch (error) {
+    console.error('发送消息到API失败:', error)
+    return '抱歉，网络连接出现问题，请稍后再试。'
+  }
+}
+
+// 发送消息
+const sendMessage = async () => {
+  if (!inputMessage.value.trim() || isLoading.value) return
+
+  const userMessage: Message = {
+    id: Date.now().toString(),
+    role: 'user',
+    content: inputMessage.value.trim(),
+    timestamp: Date.now()
+  }
+
+  // 添加用户消息
+  messages.value.push(userMessage)
+  const currentInput = inputMessage.value
+  inputMessage.value = ''
+  
+  // 重置textarea高度
+  if (textarea.value) {
+    textarea.value.style.height = 'auto'
+  }
+
+  // 滚动到底部
+  await nextTick()
+  scrollToBottom()
+
+  // 设置加载状态
+  isLoading.value = true
+
+  try {
+    // 发送到后端获取回复
+    const reply = await sendMessageToAPI(currentInput)
+
+    // 添加AI回复
+    const assistantMessage: Message = {
+      id: (Date.now() + 1).toString(),
+      role: 'assistant',
+      content: reply,
+      timestamp: Date.now()
+    }
+
+    messages.value.push(assistantMessage)
+  } catch (error) {
+    // 错误处理
+    const errorMessage: Message = {
+      id: (Date.now() + 1).toString(),
+      role: 'assistant',
+      content: '抱歉，出现了一些技术问题，请稍后再试。',
+      timestamp: Date.now()
+    }
+    messages.value.push(errorMessage)
+  } finally {
+    isLoading.value = false
+    await nextTick()
+    scrollToBottom()
+  }
+}
+
+// 处理回车键
+const handleEnter = (event: KeyboardEvent) => {
+  if (event.shiftKey) {
+    // Shift + Enter 换行
+    return
+  }
+  // Enter 发送消息
+  sendMessage()
+}
+
+// 自动调整textarea高度
+const adjustTextareaHeight = () => {
+  if (textarea.value) {
+    textarea.value.style.height = 'auto'
+    textarea.value.style.height = Math.min(textarea.value.scrollHeight, 120) + 'px'
+  }
+}
+
+// 滚动到底部
+const scrollToBottom = () => {
+  if (chatContainer.value) {
+    chatContainer.value.scrollTop = chatContainer.value.scrollHeight
+  }
+}
+
+// 清空对话
+const clearChat = () => {
+  if (confirm('确定要清空所有对话记录吗？')) {
+    messages.value = []
+  }
+}
+
+// 格式化时间
+const formatTime = (timestamp: number): string => {
+  const date = new Date(timestamp)
+  return date.toLocaleTimeString('zh-CN', { 
+    hour: '2-digit', 
+    minute: '2-digit' 
+  })
+}
+
+// 组件挂载后聚焦输入框
+onMounted(() => {
+  if (textarea.value) {
+    textarea.value.focus()
+  }
+})
+</script>
+
+<style scoped>
+.chat-dialog {
+  display: flex;
+  flex-direction: column;
+  height: 100vh;
+  max-width: 800px;
+  margin: 0 auto;
+  background: #ffffff;
+  border-radius: 12px;
+  box-shadow: 0 4px 20px rgba(0, 0, 0, 0.1);
+  overflow: hidden;
+}
+
+/* 头部样式 */
+.chat-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  padding: 20px 24px;
+  background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
+  color: white;
+}
+
+.chat-header h2 {
+  margin: 0;
+  font-size: 20px;
+  font-weight: 600;
+}
+
+.clear-btn {
+  padding: 8px 16px;
+  background: rgba(255, 255, 255, 0.2);
+  color: white;
+  border: 1px solid rgba(255, 255, 255, 0.3);
+  border-radius: 6px;
+  cursor: pointer;
+  font-size: 14px;
+  transition: all 0.2s;
+}
+
+.clear-btn:hover {
+  background: rgba(255, 255, 255, 0.3);
+}
+
+/* 聊天容器 */
+.chat-container {
+  flex: 1;
+  padding: 20px;
+  overflow-y: auto;
+  background: #f8f9fa;
+}
+
+/* 空状态 */
+.empty-state {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  height: 100%;
+  color: #6c757d;
+}
+
+.empty-icon {
+  font-size: 48px;
+  margin-bottom: 16px;
+}
+
+/* 消息样式 */
+.message {
+  display: flex;
+  margin-bottom: 20px;
+  animation: fadeIn 0.3s ease-in;
+}
+
+.message.user {
+  justify-content: flex-end;
+}
+
+.message.assistant {
+  justify-content: flex-start;
+}
+
+.message-avatar {
+  flex-shrink: 0;
+  width: 40px;
+  height: 40px;
+  border-radius: 50%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 20px;
+  background: #e9ecef;
+}
+
+.message.user .message-avatar {
+  order: 2;
+  margin-left: 12px;
+  background: #007bff;
+  color: white;
+}
+
+.message.assistant .message-avatar {
+  margin-right: 12px;
+  background: #28a745;
+  color: white;
+}
+
+.message-content {
+  max-width: 70%;
+  display: flex;
+  flex-direction: column;
+}
+
+.message.user .message-content {
+  align-items: flex-end;
+}
+
+.message.assistant .message-content {
+  align-items: flex-start;
+}
+
+.message-text {
+  padding: 12px 16px;
+  border-radius: 18px;
+  line-height: 1.4;
+  word-wrap: break-word;
+  background: white;
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.1);
+}
+
+.message.user .message-text {
+  background: #007bff;
+  color: white;
+  border-bottom-right-radius: 4px;
+}
+
+.message.assistant .message-text {
+  background: white;
+  color: #333;
+  border-bottom-left-radius: 4px;
+  border: 1px solid #e9ecef;
+}
+
+.message-time {
+  font-size: 12px;
+  color: #6c757d;
+  margin-top: 4px;
+  padding: 0 4px;
+}
+
+/* 加载状态 */
+.message-text.loading {
+  background: #f8f9fa;
+  border: 1px solid #e9ecef;
+  color: #6c757d;
+}
+
+.typing-indicator {
+  display: inline-flex;
+  align-items: center;
+  margin-right: 8px;
+}
+
+.typing-indicator span {
+  height: 8px;
+  width: 8px;
+  border-radius: 50%;
+  background: #6c757d;
+  display: inline-block;
+  margin-right: 4px;
+  animation: typing 1.4s infinite ease-in-out;
+}
+
+.typing-indicator span:nth-child(1) {
+  animation-delay: -0.32s;
+}
+
+.typing-indicator span:nth-child(2) {
+  animation-delay: -0.16s;
+}
+
+/* 输入区域 */
+.input-area {
+  padding: 20px;
+  background: white;
+  border-top: 1px solid #e9ecef;
+}
+
+.input-container {
+  display: flex;
+  gap: 12px;
+  align-items: flex-end;
+}
+
+textarea {
+  flex: 1;
+  min-height: 44px;
+  max-height: 120px;
+  padding: 12px 16px;
+  border: 2px solid #e9ecef;
+  border-radius: 22px;
+  font-family: inherit;
+  font-size: 14px;
+  line-height: 1.4;
+  resize: none;
+  outline: none;
+  transition: border-color 0.2s;
+}
+
+textarea:focus {
+  border-color: #007bff;
+}
+
+textarea:disabled {
+  background-color: #f8f9fa;
+  color: #6c757d;
+}
+
+.send-btn {
+  width: 44px;
+  height: 44px;
+  border-radius: 50%;
+  border: none;
+  background: #007bff;
+  color: white;
+  cursor: pointer;
+  font-weight: 500;
+  transition: background-color 0.2s;
+  flex-shrink: 0;
+}
+
+.send-btn:hover:not(:disabled) {
+  background: #0056b3;
+}
+
+.send-btn:disabled {
+  background: #6c757d;
+  cursor: not-allowed;
+}
+
+/* 动画 */
+@keyframes fadeIn {
+  from {
+    opacity: 0;
+    transform: translateY(10px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@keyframes typing {
+  0%, 80%, 100% {
+    transform: scale(0.8);
+    opacity: 0.5;
+  }
+  40% {
+    transform: scale(1);
+    opacity: 1;
+  }
+}
+
+/* 响应式设计 */
+@media (max-width: 768px) {
+  .chat-dialog {
+    height: 100vh;
+    border-radius: 0;
+  }
+  
+  .chat-header {
+    padding: 16px 20px;
+  }
+  
+  .chat-container {
+    padding: 16px;
+  }
+  
+  .input-area {
+    padding: 16px;
+  }
+  
+  .message-content {
+    max-width: 85%;
+  }
+}
+</style>
