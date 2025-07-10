@@ -4,9 +4,21 @@ import argparse
 import uuid
 from livekit import api
 from livekit.api import LiveKitAPI, CreateRoomRequest
+from RAG import router
+from fastapi.middleware.cors import CORSMiddleware
 
 
 app = FastAPI()
+
+app.include_router(router)
+
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=["*"],  # 或者指定你的前端地址如 "http://localhost:5173"
+    allow_credentials=True,
+    allow_methods=["*"],  # 允许所有方法，包括 OPTIONS
+    allow_headers=["*"],
+)
 
 # LiveKit 配置 - 将通过命令行参数设置
 LIVEKIT_API_KEY = None

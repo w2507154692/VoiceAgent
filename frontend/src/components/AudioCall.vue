@@ -71,7 +71,6 @@ animate()
 
 
 // LiveKit 服务端配置
-
 interface Message {
     id: string
     role: string

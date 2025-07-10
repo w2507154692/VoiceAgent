@@ -88,10 +88,39 @@ const isLoading = ref(false)
 const chatContainer = ref<HTMLElement>()
 const textarea = ref<HTMLTextAreaElement>()
 
-// 发送消息到后端API
-const sendMessageToAPI = async (message: string): Promise<string> => {
+// // 发送消息到后端API
+// const sendMessageToAPI = async (message: string): Promise<string> => {
+//   try {
+//     const response = await fetch('http://0.0.0.0:8000/api/chat', {
+//       method: 'POST',
+//       headers: {
+//         'Content-Type': 'application/json',
+//       },
+//       body: JSON.stringify({
+//         message: message,
+//         history: messages.value.map(msg => ({
+//           role: msg.role,
+//           content: msg.content
+//         }))
+//       })
+//     })
+
+//     if (!response.ok) {
+//       throw new Error(`HTTP error! status: ${response.status}`)
+//     }
+
+//     const data = await response.json()
+//     return data.reply || '抱歉，我暂时无法回答这个问题。'
+//   } catch (error) {
+//     console.error('发送消息到API失败:', error)
+//     return '抱歉，网络连接出现问题，请稍后再试。'
+//   }
+// }
+
+// 发送消息到后端API（流式，支持chunk）
+const sendMessageToAPIStream = async (message: string, onChunk: (chunk: string) => void): Promise<void> => {
   try {
-    const response = await fetch('/api/chat', {
+    const response = await fetch('http://localhost:8000/api/chat', {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
@@ -104,16 +133,26 @@ const sendMessageToAPI = async (message: string): Promise<string> => {
         }))
       })
     })
-
     if (!response.ok) {
       throw new Error(`HTTP error! status: ${response.status}`)
     }
-
-    const data = await response.json()
-    return data.reply || '抱歉，我暂时无法回答这个问题。'
+    // 处理流式响应，每个chunk直接输出
+    const reader = response.body?.getReader()
+    if (!reader) return
+    const decoder = new TextDecoder('utf-8')
+    let done = false
+    while (!done) {
+      const { value, done: doneReading } = await reader.read()
+      done = doneReading
+      if (value) {
+        const chunk = decoder.decode(value, { stream: true })
+        // 这里直接调用 onChunk
+        console.log(chunk)
+        onChunk(chunk)
+      }
+    }
   } catch (error) {
-    console.error('发送消息到API失败:', error)
-    return '抱歉，网络连接出现问题，请稍后再试。'
+    onChunk('（网络错误）')
   }
 }
 
@@ -121,52 +160,34 @@ const sendMessageToAPI = async (message: string): Promise<string> => {
 const sendMessage = async () => {
   if (!inputMessage.value.trim() || isLoading.value) return
 
-  const userMessage: Message = {
+  messages.value.push({
     id: Date.now().toString(),
     role: 'user',
     content: inputMessage.value.trim(),
     timestamp: Date.now()
-  }
-
-  // 添加用户消息
-  messages.value.push(userMessage)
+  })
   const currentInput = inputMessage.value
   inputMessage.value = ''
-  
-  // 重置textarea高度
-  if (textarea.value) {
-    textarea.value.style.height = 'auto'
-  }
 
-  // 滚动到底部
-  await nextTick()
-  scrollToBottom()
-
-  // 设置加载状态
   isLoading.value = true
 
+  // 新建AI消息并流式追加内容
+  messages.value.push({
+    id: (Date.now() + 1).toString(),
+    role: 'assistant',
+    content: '',
+    timestamp: Date.now()
+  })
+
   try {
-    // 发送到后端获取回复
-    const reply = await sendMessageToAPI(currentInput)
-
-    // 添加AI回复
-    const assistantMessage: Message = {
-      id: (Date.now() + 1).toString(),
-      role: 'assistant',
-      content: reply,
-      timestamp: Date.now()
-    }
-
-    messages.value.push(assistantMessage)
+    await sendMessageToAPIStream(currentInput, async (token) => {
+      // 直接操作数组最后一个元素
+      messages.value[messages.value.length - 1].content += token
+      await nextTick()
+      scrollToBottom()
+    })
   } catch (error) {
-    // 错误处理
-    const errorMessage: Message = {
-      id: (Date.now() + 1).toString(),
-      role: 'assistant',
-      content: '抱歉，出现了一些技术问题，请稍后再试。',
-      timestamp: Date.now()
-    }
-    messages.value.push(errorMessage)
+    messages.value[messages.value.length - 1].content += '\n（流式输出失败）'
   } finally {
     isLoading.value = false
     await nextTick()
