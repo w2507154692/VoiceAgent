@@ -2,7 +2,10 @@
   <div class="chat-dialog">
     <div class="chat-header">
       <h2>RAG 模型</h2>
-      <button @click="clearChat" class="clear-btn">清空对话</button>
+      <div>
+        <button @click="clearChat" class="clear-btn">清空对话</button>
+        <button v-if="isLoading" @click="stopStream" class="clear-btn stop-btn" style="margin-left: 12px;" aria-label="停止输出">停止输出</button>
+      </div>
     </div>
 
     <div class="chat-container" ref="chatContainer">
@@ -60,6 +63,7 @@
           <span v-if="!isLoading">发送</span>
           <span v-else>...</span>
         </button>
+        <button v-if="isLoading" @click="stopStream" class="clear-btn" style="margin-left: 12px; background: #f44336; color: white; font-weight: bold;">停止输出</button>
       </div>
     </div>
   </div>
@@ -117,9 +121,22 @@ const textarea = ref<HTMLTextAreaElement>()
 //   }
 // }
 
-// 发送消息到后端API（流式，支持chunk）
+// 停止流式输出相关变量
+let stopStreamController: ReadableStreamDefaultReader<Uint8Array> | null = null
+const isStopped = ref(false)
+
+const stopStream = () => {
+  isStopped.value = true
+  if (stopStreamController) {
+    try { stopStreamController.cancel() } catch {}
+    stopStreamController = null
+  }
+}
+
+// 发送消息到后端API（流式，支持chunk和停止）
 const sendMessageToAPIStream = async (message: string, onChunk: (chunk: string) => void): Promise<void> => {
   try {
+    isStopped.value = false
     const response = await fetch('http://localhost:8000/api/chat', {
       method: 'POST',
       headers: {
@@ -139,20 +156,21 @@ const sendMessageToAPIStream = async (message: string, onChunk: (chunk: string) 
     // 处理流式响应，每个chunk直接输出
     const reader = response.body?.getReader()
     if (!reader) return
+    stopStreamController = reader
     const decoder = new TextDecoder('utf-8')
     let done = false
-    while (!done) {
+    while (!done && !isStopped.value) {
       const { value, done: doneReading } = await reader.read()
       done = doneReading
       if (value) {
         const chunk = decoder.decode(value, { stream: true })
-        // 这里直接调用 onChunk
-        console.log(chunk)
         onChunk(chunk)
       }
     }
+    stopStreamController = null
   } catch (error) {
     onChunk('（网络错误）')
+    stopStreamController = null
   }
 }
 
@@ -372,6 +390,7 @@ onMounted(() => {
   word-wrap: break-word;
   background: white;
   box-shadow: 0 1px 2px rgba(0, 0, 0, 0.1);
+  white-space: pre-line;
 }
 
 .message.user .message-text {
@@ -482,6 +501,25 @@ textarea:disabled {
 .send-btn:disabled {
   background: #6c757d;
   cursor: not-allowed;
+}
+
+.stop-btn {
+  padding: 8px 16px;
+  background: #f44336 !important;
+  color: white !important;
+  border: 2px solid #b71c1c !important;
+  border-radius: 6px;
+  font-weight: bold;
+  font-size: 15px;
+  cursor: pointer;
+  margin-left: 8px;
+  box-shadow: 0 2px 8px rgba(244,67,54,0.08);
+  transition: background 0.2s, border 0.2s;
+}
+
+.stop-btn:hover {
+  background: #b71c1c !important;
+  border-color: #f44336 !important;
 }
 
 /* 动画 */

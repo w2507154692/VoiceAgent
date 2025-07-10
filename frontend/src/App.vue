@@ -38,8 +38,9 @@ const switchView = (view: 'audio' | 'chat') => {
 
     <!-- 内容区域 -->
     <div class="content">
-      <AudioCall v-if="currentView === 'audio'" />
-      <ChatDialog v-if="currentView === 'chat'" />
+      <keep-alive>
+        <component :is="currentView === 'audio' ? AudioCall : ChatDialog" />
+      </keep-alive>
     </div>
   </div>
 </template>
