@@ -8,7 +8,6 @@ from transcription import rewrite_text
 from requests import post
 from fastapi import APIRouter
 from fastapi.responses import StreamingResponse
-import asyncio
 import json
 
 # 设置主 LLM 模型名称
@@ -249,8 +248,10 @@ class ChatRequest(BaseModel):
     message: str
     history: List[MessageItem]
 
+# api路由
 router = APIRouter()
 
+# 安全将json转str
 def safe_json(obj):
     """递归地把对象转成可被json.dumps序列化的dict/str"""
     if isinstance(obj, dict):
@@ -266,6 +267,7 @@ def safe_json(obj):
     else:
         return obj
 
+# 发送问题时调用
 @router.post("/api/chat")
 async def chat_stream(request : ChatRequest):
     message = request.message
