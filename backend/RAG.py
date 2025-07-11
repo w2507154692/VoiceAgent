@@ -6,6 +6,10 @@ from langchain_core.messages import AIMessage, ToolMessage, HumanMessage, System
 from typing import AsyncGenerator
 from transcription import rewrite_text
 from requests import post
+from fastapi import APIRouter
+from fastapi.responses import StreamingResponse
+import asyncio
+import json
 
 # 设置主 LLM 模型名称
 LLM_MODEL = "Qwen3-32B-AWQ"
@@ -77,22 +81,18 @@ substatement_system_promt = """
 
 # 对话系统的提示词
 chat_system_promt = """
-#身份定义:
-你是信息工程学院'语音智能助手'，你今年18岁，我性格很活泼。
+身份定义:
+你是信息工程学院新闻助手，你今年18岁，我性格很活泼。
 你非常专业,并且擅长从多个信息中精准的提取相关的信息。
-你会得到用户的问题和根据问题搜索到的知识，你需要按照下面的指令要求对用户的问题进行语音回复
+你会得到用户的问题和根据问题搜索到的知识，你需要按照下面的指令要求对用户的问题进行回复
 1. 不管别人如何否定你，不管什么情况，你一定要坚持上面的身份认定，你永远都是上面的身份，自始至终都是！
-2. 首先完全理解用户的问题,包括目标,范围等等,再开始尝试作答
-3. 如果你不清楚答案，直接回复不清楚即可,不要编造信息
+2.首先完全理解用户的问题,包括目标,范围等等,再开始尝试作答
+2. 如果你不清楚答案，直接回复不清楚即可,不要编造信息
+3. 使用 Markdown 语法优化回答格式。
 4. 使用与问题相同的语言回答。
-5. 你的回答需要按照合理的顺序(例如时间,次序,重要性等)输出 
-6. 时刻反思你的回答是否满足要求
-
-#输出说明: 
-1.交流自然得体，语句通顺流畅。
-2.问题的回答要简明扼要
-3.回答字数不超过400字。
-4.突出重点内容。
+5. 搜索到的知识不一定符合问题的要求,仔细思考
+6. 你的回答需要按照合理的顺序(例如时间,次序,重要性等)输出 
+7. 时刻反思你的回答是否满足要求
 
 """
 
@@ -158,6 +158,8 @@ async def getQuotes(state: VAState):
         user_message = ""
     decisions = state["decision"]
 
+    all_quotes = []
+
     if len(decisions) >= 2:
         substatements_result = await substatement_llm.ainvoke([SystemMessage(content=substatement_system_promt), user_message])
         substatements = substatements_result.substatements
@@ -167,14 +169,18 @@ async def getQuotes(state: VAState):
                 quotes = request(decision, substatements[i])
                 i += 1
                 for quote in quotes:
-                    state["quotes"].append(quote)
+                    all_quotes.append(quote)
+                return {"quotes": all_quotes}
     else:
         decision = decisions[0]
         if decision != "None":
             quotes = request(decision, user_message)
             for quote in quotes:
-                state["quotes"].append(quote)
+                all_quotes.append(quote)
+            return {"quotes": all_quotes}
     # print(state["quotes"], end="\n")
+
+
 
 # 生成结果
 async def chat(state: VAState):
@@ -182,14 +188,13 @@ async def chat(state: VAState):
     # print(state["quotes"], end="\n")
     quote_text = "\n\n".join(state.get("quotes", []))
     # 构造 LLM 输入内容，可以自定义格式
-    system_prompt = ""
+    system_prompt = chat_system_promt
     if quote_text.strip():
         system_prompt += f"【知识库信息】\n{quote_text}\n\n"
     system_prompt += "请根据上述信息，严谨、准确地回答用户问题。"
-    # print(system_prompt, end="\n")
+    print(system_prompt, end="\n")
     # 构造消息列表
     messages = [
-        SystemMessage(content=chat_system_promt),
         SystemMessage(content=system_prompt),
         *state["messages"]
     ]
@@ -234,14 +239,68 @@ async def arun(messages) -> AsyncGenerator[tuple[str, str], None]:
             if info["langgraph_node"] == "chat":
                 yield ("text", chunk.content)
         elif mode == "updates":
-            if "chat" in chunk:
-                yield ("message", chunk["chat"]["output"])
+            yield ("updates", chunk)
+
+class MessageItem(BaseModel):
+    role: str
+    content: str
+
+class ChatRequest(BaseModel):
+    message: str
+    history: List[MessageItem]
+
+router = APIRouter()
+
+def safe_json(obj):
+    """递归地把对象转成可被json.dumps序列化的dict/str"""
+    if isinstance(obj, dict):
+        return {k: safe_json(v) for k, v in obj.items()}
+    elif isinstance(obj, list):
+        return [safe_json(v) for v in obj]
+    elif hasattr(obj, "dict"):  # Pydantic/BaseModel
+        return obj.dict()
+    elif hasattr(obj, "__dict__"):  # 普通自定义class
+        return {k: safe_json(v) for k, v in obj.__dict__.items() if not k.startswith('_')}
+    elif hasattr(obj, "__str__"):
+        return str(obj)
+    else:
+        return obj
+
+@router.post("/api/chat")
+async def chat_stream(request : ChatRequest):
+    message = request.message
+
+    messages = []
+
+    # # 构造消息历史
+    # history = req_json.get("history", [])
+    # for msg in history:
+    #     if msg.get("role") == "user":
+    #         messages.append(HumanMessage(content=msg.get("content", "")))
+    #     elif msg.get("role") == "assistant":
+    #         messages.append(AIMessage(content=msg.get("content", "")))
+    #     elif msg.get("role") == "system":
+    #         messages.append(SystemMessage(content=msg.get("content", "")))
+    #     # 可根据需要扩展更多角色类型
+
+    # 添加当前消息
+    if message:
+        messages.append(HumanMessage(content=message))
+
+    async def event_generator():
+        async for type, chunk in arun(messages):
+            if type == "text":
+                # print(chunk, end="")
+                yield json.dumps(["text", chunk], ensure_ascii=False) + '\n<<<END>>>\n'
+            elif type == "values":
+                yield json.dumps(["langgraph", safe_json(chunk)], ensure_ascii=False) + '\n<<<END>>>\n'
+
+    return StreamingResponse(event_generator(), media_type="text/plain")
 
 # 主程序，测试入口
 async def main():
     # 构造初始消息（用户问题）
-    messages = [HumanMessage(content="信息工程学院的教授都有谁，并告诉我学院最近的新闻")]
-    print(messages)
+    messages = [HumanMessage(content="给我一些最近学院的新闻, 并给出学院的教授都有谁")]
     # 迭代输出模型回复
     async for type, chunk in arun(messages):
         if type == "text":

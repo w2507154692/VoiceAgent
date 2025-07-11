@@ -114,6 +114,7 @@ python main.py --host ws://localhost:7880 \
                --api-key devkey \
                --api-secret secret
 ```
+python main.py --host ws://localhost:7880 --api-key devkey --api-secret secret
 
 **开发要点**:
 - 集成 LiveKit API 进行房间管理
@@ -139,6 +140,7 @@ python simple-agent.py start \
     --api-key devkey \
     --api-secret secret
 ```
+python simple-agent.py start --url ws://localhost:7880 --api-key devkey --api-secret secret
 
 **开发要点**:
 - 继承 `Agent` 类实现自定义逻辑

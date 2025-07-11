@@ -5,65 +5,68 @@
 </template>
 
 <script setup>
-import { ref, onMounted, onUnmounted } from "vue";
+import { ref, onMounted, onUnmounted } from "vue"; // 导入Vue相关API
+
+// 定义组件名称（用于调试）
+defineOptions({
+  name: 'AudioPicker'
+})
 
 const props = defineProps({
   volume: {
     type: Number,
     required: true,
     default: 0,
-    validator: (value) => value >= 0 && value <= 1
+    validator: (value) => value >= 0 && value <= 1 // 校验音量范围
   },
   width: {
     type: Number,
-    default: 400,
+    default: 400, // 画布宽度
   },
   height: {
     type: Number,
-    default: 400,
+    default: 400, // 画布高度
   }
 });
 
-const canvasRef = ref(null);
-let ctx = ref(null);
-let animationFrame = ref(null);
-let currentVolume = ref(0); // 当前显示的音量值
-const EASING_FACTOR = 0.1; // 缓动系数，控制过渡速度
+const canvasRef = ref(null); // 画布引用
+let ctx = ref(null); // 画布上下文
+let animationFrame = ref(null); // 动画帧ID
+let currentVolume = ref(0); // 当前音量（用于平滑动画）
+const EASING_FACTOR = 0.1; // 音量变化的缓动系数
 
-// 主要绘制函数
+// 绘制音量可视化效果
 const draw = () => {
   if (!ctx.value) return;
 
-  // 计算当前音量和目标音量之间的差值
+  // 计算音量差值，实现平滑动画
   const volumeDiff = props.volume - currentVolume.value;
-  
-  // 使用缓动公式更新当前音量
   currentVolume.value += volumeDiff * EASING_FACTOR;
 
-  // 清除画布内容
+  // 清空画布
   ctx.value.clearRect(0, 0, props.width, props.height);
 
-  // 设置基本绘图参数
-  const centerX = props.width / 2;  // 画布中心X坐标
-  const centerY = props.height / 2;  // 画布中心Y坐标
-  const baseRadius = Math.min(props.width, props.height) / 2.5;  // 基础半径
-  const radius = baseRadius * (0.5 + currentVolume.value * 0.5);  // 使用currentVolume来控制半径大小
+  // 计算圆心和半径
+  const centerX = props.width / 2;
+  const centerY = props.height / 2;
+  const baseRadius = Math.min(props.width, props.height) / 2.5;
+  const radius = baseRadius * (0.5 + currentVolume.value * 0.5);
 
   // 创建渐变色
   const gradient = ctx.value.createLinearGradient(0, 0, props.width, props.height);
-  gradient.addColorStop(0, '#ff00ff');  // 渐变起始色
-  gradient.addColorStop(0.5, '#00ffff'); // 渐变中间色
-  gradient.addColorStop(1, '#0080ff');   // 渐变结束色
-  
-  // 设置绘图样式
-  ctx.value.imageSmoothingEnabled = true;  // 启用图像平滑
-  ctx.value.imageSmoothingQuality = 'high';  // 设置最高质量的平滑
-  ctx.value.shadowBlur = 20;  // 阴影模糊程度
-  ctx.value.shadowColor = '#00ffff';  // 阴影颜色
-  ctx.value.strokeStyle = gradient;  // 使用渐变作为描边样式
-  ctx.value.lineWidth = 4;  // 线条宽度
-  ctx.value.lineCap = 'round';  // 线条端点样式
-  ctx.value.lineJoin = 'round';  // 线条连接处样式
+  gradient.addColorStop(0, '#ff00ff');
+  gradient.addColorStop(0.5, '#00ffff');
+  gradient.addColorStop(1, '#0080ff');
+
+  // 设置抗锯齿和高质量
+  ctx.value.imageSmoothingEnabled = true;
+  ctx.value.imageSmoothingQuality = 'high';
+  ctx.value.shadowBlur = 20;  // 设置阴影模糊程度
+  ctx.value.shadowColor = '#00ffff';  // 设置阴影颜色
+  ctx.value.strokeStyle = gradient;  // 使用渐变色作为描边样式
+  ctx.value.lineWidth = 4;  // 设置线条宽度
+  ctx.value.lineCap = 'round';  // 设置线条端点为圆形
+  ctx.value.lineJoin = 'round';  // 设置线条连接处为圆角
 
   // 绘制圆形
   ctx.value.beginPath();

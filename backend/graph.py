@@ -122,7 +122,7 @@ async def arun(messages) -> AsyncGenerator[tuple[str, str], None]:
 # 主程序，测试入口
 async def main():
     # 构造初始消息（用户问题）
-    messages = [HumanMessage(content="信工学院的教授都有谁")]
+    messages = [HumanMessage(content="学院最近的新闻")]
     # 迭代输出模型回复
     async for type, chunk in arun(messages):
         if type == "text":

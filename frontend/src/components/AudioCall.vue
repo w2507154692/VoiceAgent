@@ -1,7 +1,12 @@
 <script setup lang="ts">
-import { ref, shallowRef, onMounted, onUnmounted } from 'vue'
+import { ref, shallowRef, onMounted, onUnmounted } from 'vue' // 导入Vue相关API
 //@ts-ignore
-import AudioPicker from './AudioPicker.vue'
+import AudioPicker from './AudioPicker.vue' // 导入音量可视化组件
+
+// 定义组件名称（用于调试）
+defineOptions({
+  name: 'AudioCall'
+})
 import {
     Room,
     RoomEvent,
@@ -12,27 +17,28 @@ import {
     RemoteAudioTrack,
     LocalTrackPublication,
     createAudioAnalyser
-} from 'livekit-client'
+} from 'livekit-client' // 导入LiveKit相关类型和方法
 
-const room = shallowRef<Room | null>(null)
-const isConnected = ref(false)
-const participants = ref<{ sid: string; identity: string }[]>([])
-const localParticipant = shallowRef<LocalParticipant | null>(null)
-const isMicrophoneEnabled = ref(false)
-const errorMessage = ref('')
-const roomName = ref('')
-const audioElements = ref<Map<string, HTMLAudioElement>>(new Map())
-const audioPlaybackEnabled = ref(false)
+const room = shallowRef<Room | null>(null) // 房间对象
+const isConnected = ref(false) // 是否已连接
+const participants = ref<{ sid: string; identity: string }[]>([]) // 参与者列表
+const localParticipant = shallowRef<LocalParticipant | null>(null) // 本地参与者
+const isMicrophoneEnabled = ref(false) // 麦克风是否启用
+const errorMessage = ref('') // 错误信息
+const roomName = ref('') // 房间名
+const audioElements = ref<Map<string, HTMLAudioElement>>(new Map()) // 音频元素映射
+const audioPlaybackEnabled = ref(false) // 是否允许音频播放
 
-// 实际测得 frequencyBinCount 为 1024 
+// 频谱分析相关变量
 const animateId = ref<number | null>(null)
 const localAudioAnalyser = ref<AnalyserNode | null>(null)
 const remoteAudioAnalyser = ref<AnalyserNode | null>(null)
 
-const localVolumeFunc = ref<() => number>(() => 0)
-const remoteVolumeFunc = ref<() => number>(() => 0)
-const volumeData = ref<number>(0)
+const localVolumeFunc = ref<() => number>(() => 0) // 本地音量获取函数
+const remoteVolumeFunc = ref<() => number>(() => 0) // 远端音量获取函数
+const volumeData = ref<number>(0) // 当前音量数据
 
+// 动画循环，实时更新音量数据
 function animate() {
     if (localVolumeFunc.value && remoteVolumeFunc.value) {
         const localVolume = localVolumeFunc.value()
@@ -40,6 +46,7 @@ function animate() {
         volumeData.value = Math.max(localVolume, remoteVolume)
     }
 
+    // 频谱数据处理（已注释）
     // if (localAudioAnalyser.value && remoteAudioAnalyser.value) {
 
     //     const localData = new Uint8Array(frequencyBinCount)
@@ -57,14 +64,13 @@ function animate() {
 
     // }
 
-    animateId.value = setTimeout(animate, 100)
+    animateId.value = setTimeout(animate, 100) // 100ms刷新一次
 }
 animate()
 
 
 
-// LiveKit 服务器配置
-
+// LiveKit 服务端配置
 interface Message {
     id: string
     role: string
@@ -73,6 +79,7 @@ interface Message {
 
 const messages = ref<Message[]>([])
 
+// 创建房间
 const createRoom = async () => {
     // 使用开发服务器的 token 生成接口
     const response = await fetch(`/api/createRoom`)
@@ -80,6 +87,7 @@ const createRoom = async () => {
     return data
 }
 
+// 连接房间
 const connectToRoom = async () => {
     // try {
     room.value = new Room({
@@ -175,13 +183,13 @@ const connectToRoom = async () => {
             try {
                 isConnected.value = true
                 localParticipant.value = room.value?.localParticipant || null
-                // 连接成功后启用麦克风
+                // 连接成功后启动麦克风
                 if (localParticipant.value) {
                     await localParticipant.value.setMicrophoneEnabled(true)
                     isMicrophoneEnabled.value = true
                 }
             } catch (error) {
-                console.error('连接后启用麦克风失败:', error)
+                console.error('连接后启动麦克风失败:', error)
             }
         })
         .on(RoomEvent.Disconnected, () => {
@@ -202,7 +210,6 @@ const connectToRoom = async () => {
     const { token, room_name, url } = await createRoom()
     roomName.value = room_name
 
-
     await room.value.connect(url, token, {
         autoSubscribe: true,
     })
@@ -213,6 +220,7 @@ const connectToRoom = async () => {
     // }
 }
 
+// 启用音频播放
 const enableAudioPlayback = async () => {
     try {
         audioPlaybackEnabled.value = true
@@ -225,6 +233,7 @@ const enableAudioPlayback = async () => {
     }
 }
 
+// 处理音频轨道
 const handleAudioTrack = (track: RemoteAudioTrack, participantSid: string) => {
     try {
         // 创建音频元素
@@ -237,12 +246,12 @@ const handleAudioTrack = (track: RemoteAudioTrack, participantSid: string) => {
         audioElement.style.display = 'none'
         document.body.appendChild(audioElement)
 
-        // 存储音频元素引用
+        // 存储音频元素备用
         audioElements.value.set(participantSid, audioElement)
 
         console.log(`音频轨道已连接并开始播放: ${participantSid}`)
 
-        // 如果音频播放已启用，立即播放
+        // 如果音频播放已启动，立即播放
         if (audioPlaybackEnabled.value) {
             audioElement.play().catch((error) => {
                 console.warn('自动播放失败:', error)
@@ -250,7 +259,7 @@ const handleAudioTrack = (track: RemoteAudioTrack, participantSid: string) => {
         } else {
             // 尝试自动播放，如果失败则需要用户交互
             audioElement.play().catch((error) => {
-                console.warn('自动播放失败，需要用户交互启用音频播放:', error)
+                console.warn('自动播放失败，需要用户交互启动音频播放:', error)
             })
         }
     } catch (error) {
@@ -258,12 +267,14 @@ const handleAudioTrack = (track: RemoteAudioTrack, participantSid: string) => {
     }
 }
 
+// 断开房间连接
 const disconnectFromRoom = async () => {
     if (room.value) {
         await room.value.disconnect()
     }
 }
 
+// 切换麦克风状态
 const toggleMicrophone = async () => {
     try {
         if (room.value && localParticipant.value) {
@@ -277,11 +288,11 @@ const toggleMicrophone = async () => {
 }
 
 onMounted(() => {
-    connectToRoom()
+    connectToRoom() // 组件挂载后连接房间
 })
 
 onUnmounted(() => {
-    disconnectFromRoom()
+    disconnectFromRoom() // 组件卸载前断开房间连接
 })
 </script>
 
@@ -577,6 +588,7 @@ onUnmounted(() => {
     background-color: #45a049;
 }
 
+/* 右侧音频播放按钮样式 */
 .audio-enable-btn {
     background-color: #2196F3 !important;
 }
@@ -585,6 +597,7 @@ onUnmounted(() => {
     background-color: #1976D2 !important;
 }
 
+/* 参与者列表区域样式 */
 .participants {
     margin-top: 20px;
 }
@@ -607,6 +620,7 @@ onUnmounted(() => {
     border-left-color: #2196F3;
 }
 
+/* 音频状态区域样式 */
 .audio-status {
     margin-top: 20px;
     padding: 12px;
