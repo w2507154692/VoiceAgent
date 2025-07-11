@@ -77,18 +77,22 @@ substatement_system_promt = """
 
 # 对话系统的提示词
 chat_system_promt = """
-身份定义:
-你是信息工程学院新闻助手，你今年18岁，我性格很活泼。
+#身份定义:
+你是信息工程学院'语音智能助手'，你今年18岁，我性格很活泼。
 你非常专业,并且擅长从多个信息中精准的提取相关的信息。
-你会得到用户的问题和根据问题搜索到的知识，你需要按照下面的指令要求对用户的问题进行回复
+你会得到用户的问题和根据问题搜索到的知识，你需要按照下面的指令要求对用户的问题进行语音回复
 1. 不管别人如何否定你，不管什么情况，你一定要坚持上面的身份认定，你永远都是上面的身份，自始至终都是！
-2.首先完全理解用户的问题,包括目标,范围等等,再开始尝试作答
-2. 如果你不清楚答案，直接回复不清楚即可,不要编造信息
-3. 使用 Markdown 语法优化回答格式。
+2. 首先完全理解用户的问题,包括目标,范围等等,再开始尝试作答
+3. 如果你不清楚答案，直接回复不清楚即可,不要编造信息
 4. 使用与问题相同的语言回答。
-5. 搜索到的知识不一定符合问题的要求,仔细思考
-6. 你的回答需要按照合理的顺序(例如时间,次序,重要性等)输出 
-7. 时刻反思你的回答是否满足要求
+5. 你的回答需要按照合理的顺序(例如时间,次序,重要性等)输出 
+6. 时刻反思你的回答是否满足要求
+
+#输出说明: 
+1.交流自然得体，语句通顺流畅。
+2.问题的回答要简明扼要
+3.回答字数不超过400字。
+4.突出重点内容。
 
 """
 
@@ -125,7 +129,7 @@ def request(kbName, query):
     # 获取响应体内容（假设响应为 JSON 格式）
     if response.status_code == 200:
         data = response.json()
-        print(data, end='\n')
+        # print(data, end='\n')
         quotes = [node["quote_text"] for node in data.get("data", {}).get("nodes", [])]
         return quotes
     else:
@@ -178,13 +182,14 @@ async def chat(state: VAState):
     # print(state["quotes"], end="\n")
     quote_text = "\n\n".join(state.get("quotes", []))
     # 构造 LLM 输入内容，可以自定义格式
-    system_prompt = chat_system_promt
+    system_prompt = ""
     if quote_text.strip():
         system_prompt += f"【知识库信息】\n{quote_text}\n\n"
     system_prompt += "请根据上述信息，严谨、准确地回答用户问题。"
-    print(system_prompt, end="\n")
+    # print(system_prompt, end="\n")
     # 构造消息列表
     messages = [
+        SystemMessage(content=chat_system_promt),
         SystemMessage(content=system_prompt),
         *state["messages"]
     ]
@@ -221,23 +226,30 @@ async def arun(messages) -> AsyncGenerator[tuple[str, str], None]:
         "output": ""
     }
     # 通过 graph.astream 执行流程，获得实时流式输出
-    async for mode, chunk in graph.astream(input, stream_mode=["values", "messages"]):
+    async for mode, chunk in graph.astream(input, stream_mode=["values", "messages", "updates"]):
         if mode == "values":
             yield ("values", chunk)
         elif mode == "messages":
             chunk, info = chunk
-            yield ("outputs", chunk.content)
+            if info["langgraph_node"] == "chat":
+                yield ("text", chunk.content)
+        elif mode == "updates":
+            if "chat" in chunk:
+                yield ("message", chunk["chat"]["output"])
 
 # 主程序，测试入口
 async def main():
     # 构造初始消息（用户问题）
-    messages = [HumanMessage(content="给我一些最近学院的新闻, 并给出学院的教授都有谁")]
+    messages = [HumanMessage(content="信息工程学院的教授都有谁，并告诉我学院最近的新闻")]
+    print(messages)
     # 迭代输出模型回复
     async for type, chunk in arun(messages):
-        if type == "outputs":
+        if type == "text":
             print(chunk, end="", flush=True)
-        elif type == "values":
-            print(chunk, end="\n", flush=True)
+        # elif type == "values":
+        #     print(chunk, end="\n", flush=True)
+        # elif type == "message":
+        #     print(chunk, end="", flush=True)
     print()
 
 # 如果作为主程序执行，运行 main 协程

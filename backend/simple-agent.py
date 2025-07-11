@@ -28,7 +28,7 @@ from typing import AsyncIterable,AsyncGenerator
 import uuid
 import aiohttp
 from dataclasses import dataclass
-from graph import arun
+from RAG import arun
 from transcription import rewrite_text
 from langchain_core.messages import AIMessage,ToolMessage,HumanMessage,SystemMessage
 
@@ -38,6 +38,9 @@ logger = logging.getLogger("basic-agent")
 
 # OpenAI API 密钥
 API_KEY = "sk-7NAitPWQhdhwT2AR66Cc27E060664741A143E38eFbB33bE6"
+
+# 选择输出音色
+Voice_color = "nova"
 
 # 配置语音转文本（STT）模块
 stt = openai.STT(
@@ -57,7 +60,8 @@ llm = openai.LLM(
 tts= openai.TTS(
     model="Kokoro-82M-v1.1-zh",
     base_url="http://192.168.103.21:31091/spiritx-api/v1",
-    api_key=API_KEY
+    api_key=API_KEY,
+    voice="nova"
 )
 
 # 设置系统指令和快速回复
