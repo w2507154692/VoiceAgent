@@ -4,11 +4,12 @@ import { ref, defineAsyncComponent } from 'vue' // 导入Vue相关API
 // 动态导入组件
 const AudioCall = defineAsyncComponent(() => import('./components/AudioCall.vue'))
 const ChatDialog = defineAsyncComponent(() => import('./components/ChatDialog.vue'))
+const AgentConfig = defineAsyncComponent(() => import('./components/AgentConfig.vue'))
 
-const currentView = ref<'audio' | 'chat'>('audio') // 当前显示的视图
+const currentView = ref<'audio' | 'chat' | 'config'>('audio') // 当前显示的视图
 
 // 切换视图
-const switchView = (view: 'audio' | 'chat') => {
+const switchView = (view: 'audio' | 'chat' | 'config') => {
   currentView.value = view
 }
 </script>
@@ -33,13 +34,26 @@ const switchView = (view: 'audio' | 'chat') => {
         >
           💬 文字聊天
         </button>
+        <button 
+          @click="switchView('config')" 
+          :class="{ active: currentView === 'config' }"
+          class="nav-btn"
+        >
+          ⚙️ 智能体配置
+        </button>
       </div>
     </nav>
 
     <!-- 内容区域 -->
     <div class="content">
       <keep-alive>
-        <component :is="currentView === 'audio' ? AudioCall : ChatDialog" />
+        <component :is="
+          currentView === 'audio' 
+            ? AudioCall 
+            : currentView === 'chat'
+              ? ChatDialog
+              : AgentConfig
+        " />
       </keep-alive>
     </div>
   </div>

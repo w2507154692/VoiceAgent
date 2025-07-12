@@ -61,7 +61,7 @@ tts= openai.TTS(
     model="Kokoro-82M-v1.1-zh",
     base_url="http://192.168.103.21:31091/spiritx-api/v1",
     api_key=API_KEY,
-    voice="nova"
+    voice=Voice_color
 )
 
 # 设置系统指令和快速回复

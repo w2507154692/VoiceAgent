@@ -161,6 +161,11 @@ const sendMessageToAPIStream = async (
 ): Promise<void> => {
   try {
     isStopped.value = false
+    const savedConfig = localStorage.getItem('agentConfig')
+    let config = null
+    if (savedConfig) {
+      config = JSON.parse(savedConfig)
+    }
     const response = await fetch('http://localhost:8000/api/chat', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
@@ -168,8 +173,10 @@ const sendMessageToAPIStream = async (
         message,
         history: messages.value.map(msg => ({
           role: msg.role,
-          content: msg.content
-        }))
+          content: msg.content,
+          timestamp: msg.timestamp
+        })),
+        config: config
       })
     })
     if (!response.ok) throw new Error(`HTTP error! status: ${response.status}`)

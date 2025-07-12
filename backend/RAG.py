@@ -171,7 +171,7 @@ async def getQuotes(state: VAState):
                 for quote in quotes:
                     all_quotes.append(quote)
                 return {"quotes": all_quotes}
-    else:
+    elif len(decisions) == 1:
         decision = decisions[0]
         if decision != "None":
             quotes = request(decision, user_message)
@@ -244,10 +244,12 @@ async def arun(messages) -> AsyncGenerator[tuple[str, str], None]:
 class MessageItem(BaseModel):
     role: str
     content: str
+    timestamp: int
 
 class ChatRequest(BaseModel):
     message: str
     history: List[MessageItem]
+    config: dict
 
 router = APIRouter()
 
@@ -269,19 +271,27 @@ def safe_json(obj):
 @router.post("/api/chat")
 async def chat_stream(request : ChatRequest):
     message = request.message
+    history = request.history
+    contextCount = int(request.config["contextCount"])
+    contextTime = int(request.config["contextTime"])
+    current_time = request.history[-2].timestamp
+    print(request)
+    
 
     messages = []
 
     # # 构造消息历史
     # history = req_json.get("history", [])
-    # for msg in history:
-    #     if msg.get("role") == "user":
-    #         messages.append(HumanMessage(content=msg.get("content", "")))
-    #     elif msg.get("role") == "assistant":
-    #         messages.append(AIMessage(content=msg.get("content", "")))
-    #     elif msg.get("role") == "system":
-    #         messages.append(SystemMessage(content=msg.get("content", "")))
-    #     # 可根据需要扩展更多角色类型
+    for msg in history[-(contextCount+1)*2:-2]:
+        if current_time - msg.timestamp > contextTime * 60000:
+            continue
+        if msg.role == "user":
+            messages.append(HumanMessage(content=msg.content))
+        elif msg.role == "assistant":
+            messages.append(AIMessage(content=msg.content))
+        elif msg.role == "system":
+            messages.append(SystemMessage(content=msg.content))
+        # 可根据需要扩展更多角色类型
 
     # 添加当前消息
     if message:
