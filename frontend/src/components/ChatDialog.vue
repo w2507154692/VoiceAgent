@@ -86,7 +86,7 @@
 </template>
 
 <script setup lang="ts">
-import { ref, nextTick, onMounted } from 'vue'
+import { ref, nextTick, onMounted, onActivated } from 'vue'
 
 // 定义组件名称（用于调试）
 defineOptions({
@@ -307,6 +307,20 @@ const formatTime = (timestamp: number): string => {
 onMounted(() => {
   if (textarea.value) {
     textarea.value.focus()
+    // 确保输入框高度被正确初始化
+    textarea.value.style.height = '44px'
+    adjustTextareaHeight()
+  }
+})
+
+// 组件被激活时（从其他页面切换回来时）重新初始化输入框
+onActivated(() => {
+  if (textarea.value) {
+    textarea.value.style.height = '44px'
+    adjustTextareaHeight()
+    nextTick(() => {
+      textarea.value?.focus()
+    })
   }
 })
 </script>
@@ -504,6 +518,7 @@ onMounted(() => {
   display: flex;
   gap: 12px;
   align-items: flex-end;
+  min-height: 44px; /* 确保容器有最小高度 */
 }
 
 textarea {
@@ -519,6 +534,9 @@ textarea {
   resize: none;
   outline: none;
   transition: border-color 0.2s;
+  display: block; /* 确保显示为块级元素 */
+  opacity: 1; /* 确保不会被设置为透明 */
+  visibility: visible; /* 确保可见性 */
 }
 
 textarea:focus {
