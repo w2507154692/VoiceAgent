@@ -311,6 +311,14 @@ onMounted(() => {
     textarea.value.style.height = '44px'
     adjustTextareaHeight()
   }
+  const savedConfig = localStorage.getItem('agentConfig')
+  if(!savedConfig){
+    const config = {
+      contextCount: 10,
+      contextTime: 5
+    }
+    localStorage.setItem('agentConfig', JSON.stringify(config))
+  }
 })
 
 // 组件被激活时（从其他页面切换回来时）重新初始化输入框
