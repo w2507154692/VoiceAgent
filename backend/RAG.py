@@ -8,7 +8,6 @@ from transcription import rewrite_text
 from requests import post
 from fastapi import APIRouter
 from fastapi.responses import StreamingResponse
-import asyncio
 import json
 
 # 设置主 LLM 模型名称
@@ -251,8 +250,10 @@ class ChatRequest(BaseModel):
     history: List[MessageItem]
     config: dict
 
+# api路由
 router = APIRouter()
 
+# 安全将json转str
 def safe_json(obj):
     """递归地把对象转成可被json.dumps序列化的dict/str"""
     if isinstance(obj, dict):
@@ -268,12 +269,13 @@ def safe_json(obj):
     else:
         return obj
 
+# 发送问题时调用
 @router.post("/api/chat")
 async def chat_stream(request : ChatRequest):
     message = request.message
     history = request.history
-    contextCount = int(request.config["contextCount"])
-    contextTime = int(request.config["contextTime"])
+    contextCount = int(request.config["contextCount"])  #获取需要保存上下文的最大个数
+    contextTime = int(request.config["contextTime"])    #获取需要保存上下文的最大时间
     current_time = request.history[-2].timestamp
     print(request)
     
@@ -283,7 +285,7 @@ async def chat_stream(request : ChatRequest):
     # # 构造消息历史
     # history = req_json.get("history", [])
     for msg in history[-(contextCount+1)*2:-2]:
-        if current_time - msg.timestamp > contextTime * 60000:
+        if current_time - msg.timestamp > contextTime * 60000:  #处理时间（毫秒）
             continue
         if msg.role == "user":
             messages.append(HumanMessage(content=msg.content))

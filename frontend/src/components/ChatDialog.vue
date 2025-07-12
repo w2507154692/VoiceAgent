@@ -166,7 +166,7 @@ const sendMessageToAPIStream = async (
     if (savedConfig) {
       config = JSON.parse(savedConfig)
     }
-    const response = await fetch('http://localhost:8000/api/chat', {
+    const response = await fetch('/api/chat', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
@@ -198,6 +198,7 @@ const sendMessageToAPIStream = async (
           try {
             const arr = JSON.parse(line)
             if (Array.isArray(arr) && arr.length >= 2) {
+              console.log('chunk:', arr)
               if (arr[0] === 'text') {
                 onChunk(arr[1])
               } else if (arr[0] === 'langgraph' && onLanggraph) {
@@ -247,8 +248,6 @@ const sendMessage = async () => {
       currentInput,
       async (token) => {
         messages.value[messages.value.length - 1].content += token
-        await nextTick()
-        scrollToBottom()
       },
       (info) => {
         assistantMsg.langgraph = info
@@ -317,7 +316,7 @@ onMounted(() => {
   display: flex;
   flex-direction: column;
   height: 100vh;
-  max-width: 800px;
+  max-width: 1200px;
   margin: 0 auto;
   background: #ffffff;
   border-radius: 12px;
@@ -532,25 +531,41 @@ textarea:disabled {
 }
 
 .send-btn {
-  width: 44px;
-  height: 44px;
+  width: 48px;
+  height: 48px;
   border-radius: 50%;
   border: none;
-  background: #007bff;
-  color: white;
+  background: linear-gradient(135deg, #4f8cff 0%, #6a5af9 100%);
+  color: #fff;
   cursor: pointer;
-  font-weight: 500;
-  transition: background-color 0.2s;
-  flex-shrink: 0;
+  font-weight: 600;
+  font-size: 18px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  box-shadow: 0 2px 8px rgba(79,140,255,0.10);
+  transition: background 0.2s, box-shadow 0.2s, transform 0.1s;
+  outline: none;
+  position: relative;
 }
 
-.send-btn:hover:not(:disabled) {
-  background: #0056b3;
+.send-btn span {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.send-btn:not(:disabled):hover {
+  background: linear-gradient(135deg, #6a5af9 0%, #4f8cff 100%);
+  box-shadow: 0 4px 16px rgba(79,140,255,0.18);
+  transform: translateY(-2px) scale(1.05);
 }
 
 .send-btn:disabled {
-  background: #6c757d;
+  background: #bfc6d1;
+  color: #fff;
   cursor: not-allowed;
+  box-shadow: none;
 }
 
 .stop-btn {
@@ -638,11 +653,27 @@ textarea:disabled {
   background: #272822;
   color: #f8f8f2;
   border-radius: 6px;
-  padding: 10px;
-  font-size: 13px;
+  padding: 14px 12px 14px 10px;
+  font-size: 12px;
   overflow-x: auto;
-  max-width: 420px;
+  overflow-y: auto;
+  width: 1000px;
+  height: 500px;
+  max-width: 1000px;
+  max-height: 500px;
+  min-width: 200px;
+  min-height: 60px;
   box-shadow: 0 2px 8px rgba(0,0,0,0.08);
+  word-break: break-all;
+  white-space: pre-wrap;
+  resize: both;
+}
+.langgraph-box pre {
+  margin: 0;
+  font-family: inherit;
+  font-size: inherit;
+  word-break: break-all;
+  white-space: pre-wrap;
 }
 .fade-enter-active, .fade-leave-active {
   transition: opacity 0.2s;
