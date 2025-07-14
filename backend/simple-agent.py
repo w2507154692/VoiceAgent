@@ -40,7 +40,7 @@ logger = logging.getLogger("basic-agent")
 API_KEY = "sk-7NAitPWQhdhwT2AR66Cc27E060664741A143E38eFbB33bE6"
 
 # 选择输出音色
-Voice_color = "nova"
+Voice_color = "zf_001"
 
 # 配置语音转文本（STT）模块
 stt = openai.STT(
