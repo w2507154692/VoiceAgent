@@ -9,6 +9,15 @@ from requests import post
 from fastapi import APIRouter
 from fastapi.responses import StreamingResponse
 import json
+from opentelemetry.exporter.otlp.proto.http.trace_exporter import OTLPSpanExporter
+from opentelemetry.sdk import trace as trace_sdk
+from opentelemetry.sdk.trace.export import SimpleSpanProcessor
+from openinference.instrumentation.langchain import LangChainInstrumentor
+
+endpoint = "http://192.168.103.21:6006/v1/traces"
+tracer_provider = trace_sdk.TracerProvider()
+tracer_provider.add_span_processor(SimpleSpanProcessor(OTLPSpanExporter(endpoint)))
+LangChainInstrumentor().instrument(tracer_provider=tracer_provider)
 
 # 设置主 LLM 模型名称
 LLM_MODEL = "Qwen3-32B-AWQ"
