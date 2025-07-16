@@ -143,7 +143,7 @@ async def entrypoint(ctx: JobContext):
         vad=ctx.proc.userdata["vad"],
         # any combination of STT, LLM, TTS, or realtime API can be used
         # use LiveKit's turn detection model
-        turn_detection=MultilingualModel(),
+        # turn_detection=MultilingualModel(),
         min_interruption_duration= 2,
     )
 
