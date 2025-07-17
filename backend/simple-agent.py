@@ -18,30 +18,19 @@ from livekit.agents import (
     llm,
     FunctionTool
 )
-from livekit.agents.llm import ChatChunk,ChoiceDelta,ChatRole
+from livekit.agents.llm import ChatChunk, ChoiceDelta, ChatRole
 from livekit.plugins import deepgram, openai, silero
 from livekit.plugins.turn_detector.multilingual import MultilingualModel
 from livekit.agents.voice import MetricsCollectedEvent
 from livekit.agents import ChatContext, ChatMessage
 import asyncio
-from typing import AsyncIterable,AsyncGenerator
+from typing import AsyncIterable, AsyncGenerator
 import uuid
 import aiohttp
 from dataclasses import dataclass
 from RAG import arun
-# from graph import arun
 from transcription import rewrite_text
-from langchain_core.messages import AIMessage,ToolMessage,HumanMessage,SystemMessage
-from opentelemetry.exporter.otlp.proto.http.trace_exporter import OTLPSpanExporter
-from opentelemetry.sdk import trace as trace_sdk
-from opentelemetry.sdk.trace.export import SimpleSpanProcessor
-from openinference.instrumentation.langchain import LangChainInstrumentor
-
-endpoint = "http://192.168.103.21:6006/v1/traces"
-tracer_provider = trace_sdk.TracerProvider()
-tracer_provider.add_span_processor(SimpleSpanProcessor(OTLPSpanExporter(endpoint)))
-LangChainInstrumentor().instrument(tracer_provider=tracer_provider)
-
+from langchain_core.messages import AIMessage, ToolMessage, HumanMessage, SystemMessage
 
 # 设置日志记录器，名为 basic-agent
 logger = logging.getLogger("basic-agent")
@@ -50,12 +39,12 @@ logger = logging.getLogger("basic-agent")
 API_KEY = "sk-7NAitPWQhdhwT2AR66Cc27E060664741A143E38eFbB33bE6"
 
 # 选择输出音色
-Voice_color = "zm_81"
+Voice_color = "zf_001"
 
 # 配置语音转文本（STT）模块
 stt = openai.STT(
     model="funasr",
-    base_url= "http://192.168.103.21:31091/inference/ins-3ovzko3o1i.spiritx-model/v1",
+    base_url="http://192.168.103.21:31091/inference/ins-3ovzko3o1i.spiritx-model/v1",
     api_key=API_KEY
 )
 
@@ -67,7 +56,7 @@ llm = openai.LLM(
 )
 
 # 配置文本转语音（TTS）模块
-tts= openai.TTS(
+tts = openai.TTS(
     model="Kokoro-82M-v1.1-zh",
     base_url="http://192.168.103.21:31091/spiritx-api/v1",
     api_key=API_KEY,
@@ -81,7 +70,6 @@ TURN_FAST_REPLY = """根据用户的输入,从下面的文本中选择一个最�
 2. 好的,请稍等
 3. 好的,请稍候
 """
-
 
 
 # 定义 SimpleAgent 智能体类（继承自 Agent）
@@ -105,22 +93,19 @@ class SimpleAgent(Agent):
 
     # 用户话轮结束，将内容存入历史，并回复“好的，请稍等”
     async def on_user_turn_completed(
-        self, turn_ctx: ChatContext, new_message: ChatMessage,
+            self, turn_ctx: ChatContext, new_message: ChatMessage,
     ) -> None:
         user_input = new_message.text_content
-        self.messages.append({"role": "user", "content": user_input})
-        # self.messages.append(HumanMessage(content=user_input))
+        self.messages.append(HumanMessage(content=user_input))
         await self.session.say('好的,请稍等')
 
     # LLM 节点
     async def llm_node(self, chat_ctx, tools, model_settings):
-        print("self.messages", self.messages)
-        async for (type,text) in arun(self.messages):
+        async for (type, text) in arun(self.messages):
             if type == "text":
                 yield text
             elif type == "message":
-                self.messages.append({"role": "assistant", "content": text})
-                # self.messages.append(AIMessage(content=text))
+                self.messages.append(AIMessage(content=text))
 
     # TTS 节点，对文本先 rewrite_text，再调用默认 TTS 节点合成音频
     async def tts_node(self, text: AsyncIterable[str], model_settings: ModelSettings) -> AsyncIterable[rtc.AudioFrame]:
@@ -132,12 +117,12 @@ class SimpleAgent(Agent):
 
         async for frame in Agent.default.tts_node(self, process_text(), model_settings):
             yield frame
-        
+
 
 # 预热函数，启动时预加载 VAD 模型，防止后续加载耗时
 def prewarm(proc: JobProcess):
     proc.userdata["vad"] = silero.VAD.load()
-    
+
 
 # 会话主入口
 # 向日志中增加房间信息
@@ -151,19 +136,18 @@ async def entrypoint(ctx: JobContext):
     session = AgentSession(
         userdata={},
         llm=llm,
-            stt=stt,
-            tts=tts,
+        stt=stt,
+        tts=tts,
         vad=ctx.proc.userdata["vad"],
         # any combination of STT, LLM, TTS, or realtime API can be used
         # use LiveKit's turn detection model
-        # turn_detection=MultilingualModel(),
-        min_interruption_duration= 2,
+        turn_detection=MultilingualModel(),
+        min_interruption_duration=2,
     )
 
     # 实例化指标采集器
     # log metrics as they are emitted, and total usage after session is over
     usage_collector = metrics.UsageCollector()
-
 
     # 注册事件回调，每当收集到指标时记录日志并累计数据
     @session.on("metrics_collected")
@@ -190,6 +174,7 @@ async def entrypoint(ctx: JobContext):
 
     # join the room when agent is ready
     await ctx.connect()
+
 
 # 主程序入口
 if __name__ == "__main__":

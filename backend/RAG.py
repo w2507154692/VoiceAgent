@@ -29,12 +29,14 @@ LLM_API_KEY = SecretStr("sk-7NAitPWQhdhwT2AR66Cc27E060664741A143E38eFbB33bE6")
 # 实例化主聊天 LLM
 llm = ChatOpenAI(model=LLM_MODEL, base_url=LLM_BASE_URL, api_key=LLM_API_KEY)
 
+
 # 定义 VAState 类型，包含消息历史、决策和输出
 class VAState(TypedDict):
-    messages: list[BaseMessage]   # 消息历史（对话上下文）
-    decision: list[str]                # 路由决策（知识库选择）
+    messages: list[BaseMessage]  # 消息历史（对话上下文）
+    decision: list[str]  # 路由决策（知识库选择）
     quotes: list[str]  # 知识库检索结果
-    output: str                   # 最终输出内容
+    output: str  # 最终输出内容
+
 
 # 路由选择描述
 RoutingDescription = "选择一个或多个合适的知识库用来回答用户的问题"
@@ -42,12 +44,15 @@ RoutingDescription = "选择一个或多个合适的知识库用来回答用户�
 # 路由处理类型，枚举三种情况
 RoutingHandler = List[Literal["教师知识库", "新闻知识库", "None"]]
 
+
 # 定义路由器的数据结构，要定求 routing 字段由 RoutingHandler 枚举类型限
 class Routing(BaseModel):
     routing: RoutingHandler = Field(description=RoutingDescription)
 
+
 class SubstatementsResponse(BaseModel):
     substatements: List[str] = Field(description="List of substatements extracted from the user query")
+
 
 # 路由系统提示词，告诉 LLM 如何根据问题选择知识库
 router_system_prompt = """
@@ -104,6 +109,7 @@ chat_system_promt = """
 
 """
 
+
 def request(kbName, query):
     if kbName == "None":
         return
@@ -147,21 +153,20 @@ def request(kbName, query):
 # 路由决策节点，异步函数
 async def routing_llm(state: VAState):
     # 构造消息列表：系统提示+历史对话
-    # messages = [SystemMessage(content=router_system_prompt), *state["messages"]]
-    messages = [{"role": "system", "content": router_system_prompt}, state["messages"][-1]]
+    messages = [SystemMessage(content=router_system_prompt), state["messages"][-1]]
     # 让路由 LLM 作出决策
     result = await router_llm.ainvoke(messages)
     # 返回决策结果
     return {"decision": result.routing}
+
 
 # 从API获得检索结果
 async def getQuotes(state: VAState):
     # 假定最后一条 HumanMessage 是用户输入
     user_message = None
     for msg in reversed(state["messages"]):
-        print("msg", msg)
-        if msg['role'] == 'user':
-            user_message = msg['content']
+        if isinstance(msg, HumanMessage):
+            user_message = msg.content
             break
 
     if user_message is None:
@@ -171,7 +176,8 @@ async def getQuotes(state: VAState):
     all_quotes = []
 
     if len(decisions) >= 2:
-        substatements_result = await substatement_llm.ainvoke([SystemMessage(content=substatement_system_promt), user_message])
+        substatements_result = await substatement_llm.ainvoke(
+            [SystemMessage(content=substatement_system_promt), user_message])
         substatements = substatements_result.substatements
         i = 0
         for decision in decisions:
@@ -191,7 +197,6 @@ async def getQuotes(state: VAState):
     # print(state["quotes"], end="\n")
 
 
-
 # 生成结果
 async def chat(state: VAState):
     # 拼接知识库检索结果到对话上下文
@@ -205,13 +210,13 @@ async def chat(state: VAState):
     print(system_prompt, end="\n")
     # 构造消息列表
     messages = [
-        # SystemMessage(content=system_prompt),
-        {"role": "system", "content": system_prompt},
+        SystemMessage(content=system_prompt),
         *state["messages"]
     ]
     # 主 LLM 生成回复
     result = await llm.ainvoke(messages)
     return {"output": result.content}
+
 
 # 导入 LangGraph 的 StateGraph 及节点标记
 from langgraph.graph import StateGraph, START, END
@@ -233,6 +238,7 @@ graph_builder.add_edge("chat", END)
 # 编译流程图，得到异步可执行的 graph
 graph = graph_builder.compile()
 
+
 # 定义异步生成器，驱动整个对话流程
 async def arun(messages) -> AsyncGenerator[tuple[str, str], None]:
     input = {
@@ -252,18 +258,22 @@ async def arun(messages) -> AsyncGenerator[tuple[str, str], None]:
         elif mode == "updates":
             yield ("updates", chunk)
 
+
 class MessageItem(BaseModel):
     role: str
     content: str
     timestamp: int
+
 
 class ChatRequest(BaseModel):
     message: str
     history: List[MessageItem]
     config: dict
 
+
 # api路由
 router = APIRouter()
+
 
 # 安全将json转str
 def safe_json(obj):
@@ -281,23 +291,23 @@ def safe_json(obj):
     else:
         return obj
 
+
 # 发送问题时调用
 @router.post("/api/chat")
-async def chat_stream(request : ChatRequest):
+async def chat_stream(request: ChatRequest):
     message = request.message
     history = request.history
-    contextCount = int(request.config["contextCount"])  #获取需要保存上下文的最大个数
-    contextTime = int(request.config["contextTime"])    #获取需要保存上下文的最大时间
+    contextCount = int(request.config["contextCount"])  # 获取需要保存上下文的最大个数
+    contextTime = int(request.config["contextTime"])  # 获取需要保存上下文的最大时间
     current_time = request.history[-2].timestamp
     print(request)
-    
 
     messages = []
 
     # # 构造消息历史
     # history = req_json.get("history", [])
-    for msg in history[-(contextCount+1)*2:-2]:
-        if current_time - msg.timestamp > contextTime * 60000:  #处理时间（毫秒）
+    for msg in history[-(contextCount + 1) * 2:-2]:
+        if current_time - msg.timestamp > contextTime * 60000:  # 处理时间（毫秒）
             continue
         if msg.role == "user":
             messages.append(HumanMessage(content=msg.content))
@@ -321,11 +331,11 @@ async def chat_stream(request : ChatRequest):
 
     return StreamingResponse(event_generator(), media_type="text/plain")
 
+
 # 主程序，测试入口
 async def main():
     # 构造初始消息（用户问题）
-    # messages = [HumanMessage(content="给我一些最近学院的新闻, 并给出学院的教授都有谁")]
-    messages = [AIMessage(content='你好,我是新智智能体,期待与你对话', additional_kwargs={}, response_metadata={}), HumanMessage(content='介绍一陈文龙教授。', additional_kwargs={}, response_metadata={}), HumanMessage(content='他是学院的副院长吗？', additional_kwargs={}, response_metadata={ })]
+    messages = [HumanMessage(content="给我一些最近学院的新闻, 并给出学院的教授都有谁")]
     # 迭代输出模型回复
     async for type, chunk in arun(messages):
         if type == "text":
@@ -336,7 +346,9 @@ async def main():
         #     print(chunk, end="", flush=True)
     print()
 
+
 # 如果作为主程序执行，运行 main 协程
 if __name__ == "__main__":
     import asyncio
+
     asyncio.run(main())
