@@ -138,7 +138,8 @@ def request(kbName, query):
 # 路由决策节点，异步函数
 async def routing_llm(state: VAState):
     # 构造消息列表：系统提示+历史对话
-    messages = [SystemMessage(content=router_system_prompt), *state["messages"]]
+    # messages = [SystemMessage(content=router_system_prompt), *state["messages"]]
+    messages = [{"role": "system", "content": router_system_prompt}, state["messages"][-1]]
     # 让路由 LLM 作出决策
     result = await router_llm.ainvoke(messages)
     # 返回决策结果
@@ -149,8 +150,9 @@ async def getQuotes(state: VAState):
     # 假定最后一条 HumanMessage 是用户输入
     user_message = None
     for msg in reversed(state["messages"]):
-        if isinstance(msg, HumanMessage):
-            user_message = msg.content
+        print("msg", msg)
+        if msg['role'] == 'user':
+            user_message = msg['content']
             break
 
     if user_message is None:
@@ -194,7 +196,8 @@ async def chat(state: VAState):
     print(system_prompt, end="\n")
     # 构造消息列表
     messages = [
-        SystemMessage(content=system_prompt),
+        # SystemMessage(content=system_prompt),
+        {"role": "system", "content": system_prompt},
         *state["messages"]
     ]
     # 主 LLM 生成回复
@@ -312,7 +315,8 @@ async def chat_stream(request : ChatRequest):
 # 主程序，测试入口
 async def main():
     # 构造初始消息（用户问题）
-    messages = [HumanMessage(content="给我一些最近学院的新闻, 并给出学院的教授都有谁")]
+    # messages = [HumanMessage(content="给我一些最近学院的新闻, 并给出学院的教授都有谁")]
+    messages = [AIMessage(content='你好,我是新智智能体,期待与你对话', additional_kwargs={}, response_metadata={}), HumanMessage(content='介绍一陈文龙教授。', additional_kwargs={}, response_metadata={}), HumanMessage(content='他是学院的副院长吗？', additional_kwargs={}, response_metadata={ })]
     # 迭代输出模型回复
     async for type, chunk in arun(messages):
         if type == "text":
