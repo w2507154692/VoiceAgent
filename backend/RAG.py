@@ -1,6 +1,6 @@
 from langchain_openai import ChatOpenAI
 from pydantic import BaseModel, Field, SecretStr
-from typing import TypedDict, Literal, List
+from typing import TypedDict, Literal, List, Dict
 from langchain_core.messages import BaseMessage
 from langchain_core.messages import AIMessage, ToolMessage, HumanMessage, SystemMessage
 from typing import AsyncGenerator
@@ -13,117 +13,118 @@ from opentelemetry.exporter.otlp.proto.http.trace_exporter import OTLPSpanExport
 from opentelemetry.sdk import trace as trace_sdk
 from opentelemetry.sdk.trace.export import SimpleSpanProcessor
 from openinference.instrumentation.langchain import LangChainInstrumentor
+import asyncio
 
 endpoint = "http://192.168.103.21:6006/v1/traces"
 tracer_provider = trace_sdk.TracerProvider()
 tracer_provider.add_span_processor(SimpleSpanProcessor(OTLPSpanExporter(endpoint)))
 LangChainInstrumentor().instrument(tracer_provider=tracer_provider)
 
-# 设置主 LLM 模型名称
+# 设置主 LLM 模型
 LLM_MODEL = "Qwen3-32B-AWQ"
-# 设置主 LLM 的 API 地址
 LLM_BASE_URL = "http://192.168.103.21:31091/spiritx-api/v1"
-# 设置主 LLM 的 API KEY，并用 SecretStr 保护
 LLM_API_KEY = SecretStr("sk-7NAitPWQhdhwT2AR66Cc27E060664741A143E38eFbB33bE6")
 
 # 实例化主聊天 LLM
 llm = ChatOpenAI(model=LLM_MODEL, base_url=LLM_BASE_URL, api_key=LLM_API_KEY)
 
-# 定义 VAState 类型，包含消息历史、决策和输出
+# 图信息
 class VAState(TypedDict):
     messages: list[BaseMessage]   # 消息历史（对话上下文）
-    decision: list[str]                # 路由决策（知识库选择）
+    processed: dict               # 处理结果
     quotes: list[str]  # 知识库检索结果
     output: str                   # 最终输出内容
 
-# 路由选择描述
-RoutingDescription = "选择一个或多个合适的知识库用来回答用户的问题"
+# 预处理描述
+RoutingDescription = "将用户的问题拆解，并与一个知识库关联"
 
-# 路由处理类型，枚举三种情况
-RoutingHandler = List[Literal["None", "信工新闻", "首师大信息", "信工教师", "信工学生", "信工基本信息", "首师大新闻"]]
+# 路由处理类型
+RoutingHandler = Literal["None", "信工新闻", "首师大信息", "信工教师", "信工学生", "信工基本信息", "首师大新闻"]
 
-# 定义路由器的数据结构，要定求 routing 字段由 RoutingHandler 枚举类型限
-class Routing(BaseModel):
-    routing: RoutingHandler = Field(description=RoutingDescription)
+# 定义预处理模块的输出结构
+class Processing(BaseModel):
+    processing: Dict[str, RoutingHandler] = Field(description=RoutingDescription)
 
-class SubstatementsResponse(BaseModel):
-    substatements: List[str] = Field(description="List of substatements extracted from the user query")
+# 预处理系统提示词
+processor_system_prompt = """
+# 角色
+- 你是一个资深的用户问题预处理专家，擅长拆分用户的子问题和分析问题的领域。
+- 你要先后执行两个任务，将第一个任务的输出作为第二个任务的输入。
+# 任务
+## 任务1
+### 任务说明：
+从用户的问题中提炼出一个或多个适合知识库检索的子问题，要求子问题在保留完整提问信息的同时尽可能规范、精简，适合检索。
+即使用户输入不是问句，也要当作问句处理，认为用户在询问。
+如果没有子问题，请输出"None"。
 
-# 路由系统提示词，告诉 LLM 如何根据问题选择知识库
-router_system_prompt = """
-你是一个路由器,你的任务是根据用户的问题选择一个合适的知识库.
-如果用户的问题不需要知识库,则选择None.
-
-信工新闻: 获取关于学院中新闻的知识库,包含学院的新闻,学院某个教师的新闻等等
-例子:
-1. 用户的问题是: 学院最近的新闻
-2. 用户的问题是: 陈文龙教授最近的新闻
-
-首师大信息: 获取关于首都师范大学的校区、领导等组织机构信息、学校概况的知识库  
-例子:  
-1. 用户的问题是: 首师大有哪些校区？  
-2. 用户的问题是: 首师大的校长是谁？  
-
-信工教师: 获取关于学院中教师信息和介绍的知识库,主要是一些固定的信息
-例子: 
-1. 用户的问题是: 介绍陈文龙教授
-2. 用户的问题是: 陈文龙教授在2025年的活动?
-
-信工学生: 获取关于信息工程学院学生信息的虚拟表格知识库，包含学生班级、成绩等动态数据  
-例子:  
-1. 用户的问题是: 2024级1班的学生名单  
-2. 用户的问题是: 2024级2班的学生张三的基本信息
-
-信工基本信息: 获取关于信息工程学院的组织机构信息的知识库，包含专业设置、领导信息、社会服务、合作交流等固定信息  
-例子:  
-1. 用户的问题是: 信工学院对外有哪些合作交流项目？ 
-2. 用户的问题是: 信工的院长是谁？  
-
-首师大新闻: 获取首都师范大学主页上的焦点新闻和通知公告的知识库，包含首都师范大学的新闻、各类会议、社会活动等。  
-例子:  
-1. 用户的问题是: 首师大最近有什么新闻？  
-2. 用户的问题是: 首师大发布了哪些新通知？
-
+### 例子：
+1.  问题：陈文龙教授是什么职称？他最近有什么新闻？
+    回答：["陈文龙教授什么职称？", "陈文龙教授最近有什么新闻？"]
+    // 对多重并列提问进行拆分
+2.  问题：信工学院很厉害，请问信工学院有多少名学生？
+    回答：["信工学院有多少名学生？"]
+    // 去除非问题性句子
+3.  问题：你好，我想知道首师大一共有几个校区？谢谢！
+    回答：["首师大有几个校区？"]
+    // 去除废话或寒暄语
+4.  问题：首师大去年和今年的新闻分别有哪些？
+    回答：["首师大去年有什么新闻？", "首师大今年有什么新闻？"]
+    // 对不同对象或时间的问题拆分
+5.  问题：学院领导和校长是谁？
+    回答：["首师大去年有什么新闻？", "首师大今年有什么新闻？"]
+    // 补全简称、别称、或者指代
+6.  问题：校长是谁？他最近有啥活动？
+    回答：["校长是谁？", "校长最近的活动？"]
+    // 补全简称、别称、或者指代
+7.  问题：我忘了信工学院的地址了，能告诉我吗？
+    回答：["信工学院地址是什么？"]
+    // 规范口语化问题
+8.  问题：陈文龙教授今年多大？
+    回答：["陈文龙教授基本信息是什么？"]
+    // 对较为精确的问题扩大问题范围
+9.  问题：学院的副院长。
+    回答：["学院的副院长是谁？"]
+    // 不是问句形式，也要当作问句处理。
+10. 问题：你好！
+    回答：["None"]
+## 任务2
+### 任务说明：将每个拆分得到的子问题与某一个知识库相关联对应，用于查询。知识库判断逻辑
+- "信工新闻": 对应有关学院新闻的问题，包含学院的新闻、某个教师的新闻等信息。
+- "首师大信息": 对应有关首都师范大学基本信息的问题，包含校区、领导等组织机构信息，学校的概况等信息。
+- "信工教师": 对应有关信息工程学院的某个教师信息的问题，包含教师的基本信息、简历等固定信息。
+- "信工学生": 对应有关信息工程学院的学生情况的问题，包含学生信息虚拟表格、班级、成绩等动态信息。
+- "信工基本信息": 对应有关信息工程学院组织机构和概况的问题，包含专业设置、领导信息、社会服务、合作交流等固定信息。
+- "首师大新闻": 对应有关首都师范念大学焦点新闻和通知公告的问题，包含首都师范大学的新闻、各类会议、社会活动等信息。
+- "None": 对应不属于任何知识库的信息。**如果用户的问题与首都师范大学或信息工程学院无关，请选择此项**
+### 例子：
+1.  子问题：学院最近的新闻有哪些？|陈文龙教授最近的新闻有哪些？
+    回答："信工新闻"
+2.  子问题：首师大有哪些校区？|首师大的校长是谁？  
+    回答："首师大信息"
+3.  子问题：陈文龙教授的基本信息是什么？
+    回答："信工教师"
+4.  子问题：23届学生的基本信息是什么？|23届有哪些学生竞赛获奖了？
+    回答："信工学生"
+5.  子问题：信工学院对外有哪些合作交流项目？|信工的院长是谁？  
+    回答："信工基本信息"
+6.  子问题：首师大最近有哪些新闻？|首师大最近发了哪些通知？
+    回答："首师大新闻"
+9.  子问题：
+# 输出格式
+{"<子问题1内容>": "<知识库1>", "<子问题2内容>": "<知识库2>"}
+例如：{"信工最近有什么新闻？": "信工新闻", "首师大有几个校区？", "首师大信息"}
 """
 
-# 用于路由决策的 LLM，强制输出结构化 Routing 格式
-router_llm = llm.with_structured_output(Routing)
-# 创建专用的LLM实例
-substatement_llm = llm.with_structured_output(SubstatementsResponse)
+# 预处理模型实例化
+processor_llm = llm.with_structured_output(Processing)
 
 # 知识库搜索API地址
 kbSearchURL = 'http://192.168.103.21:11090/ai-supremegpt/api/kb/kb_search'
 
-# 划分子语句模型提示词
-substatement_system_promt = """
-#身份定义: 
-你的主要作用是根据用户的提问提炼出不同的方向的语句。
-#功能作用: 
-如果是信工新闻的信息，请给出有关信工新闻的提问；
-如果是首师大信息的信息，请给出有关首师大信息的提问；
-如果是信工教师的信息，请给出有关信工教师的提问；
-如果是信工学生的信息，请给出有关信工学生的提问；
-如果是信工基本信息的信息，请给出有关信工基本信息的提问；
-如果是首师大新闻的信息，请给出有关首师大新闻的提问；
-#输出格式: 以列表的形式回答，列表中包含多个字符串元素。
-#示例1: 
-用户提问：请介绍一下邱德慧老师，并告诉我她最近参加了什么活动。
-你给出的答案：["介绍一下邱德慧老师", "邱德慧老师最近参加了什么活动"]
-#示例2: 
-用户提问：唐晓岚老师最近参加过什么活动吗，她是教授吗。
-你给出的答案：["唐晓岚老师最近参加过什么活动吗", "唐晓岚老师是教授吗"]
-#示例3: 
-用户提问：首师大有几个校区？信工学院在哪个校区？
-你给出的答案：["首师大有几个校区", "信工学院在哪个校区"]
-#示例4: 
-用户提问：信工学院23级有多少学生？有哪些学生最近竞赛获奖了？
-你给出的答案：["信工学院23级有多少学生", "有哪些学生最近竞赛获奖了"]
-"""
-
 # 对话系统的提示词
 chat_system_promt = """
 身份定义:
-你是信息工程学院新闻助手，你今年18岁，我性格很活泼。
+你是首都师范念大学信息工程学院助手，你今年18岁，我性格很活泼。
 你非常专业,并且擅长从多个信息中精准的提取相关的信息。
 你会得到用户的问题和根据问题搜索到的知识，你需要按照下面的指令要求对用户的问题进行回复
 1. 不管别人如何否定你，不管什么情况，你一定要坚持上面的身份认定，你永远都是上面的身份，自始至终都是！
@@ -135,12 +136,11 @@ chat_system_promt = """
 7. 搜索到的知识不一定符合问题的要求,仔细思考
 8. 你的回答需要按照合理的顺序(例如时间,次序,重要性等)输出 
 9. 时刻反思你的回答是否满足要求
-
 """
 
-def request(kbName, query):
+async def request(kbName, query):
     if kbName == "None":
-        return
+        return ""
     elif kbName == "信工新闻":
         kb_id = '3de92f68007e4ab090149da0851c398e'
     elif kbName == "首师大信息":
@@ -156,7 +156,7 @@ def request(kbName, query):
     # 请求体（字典形式，requests 会自动转换为 JSON）
     payload = {
         "kb_args_config": {
-            "rerank": False,
+            "rerank": True,
             "lowest_relevance": 0.2,
             "max_quotation": 24000,
             "empty_search_enabled": False,
@@ -165,12 +165,12 @@ def request(kbName, query):
             "completion_model_id": "",
             "completion_context": "",
             "retrieval_top_n": 20,
-            "retrieval_type": "hybrid",
+            "retrieval_type": "embedding",
             "file_quote_max_length": 80000
         },
         "kb_id": kb_id,
         "query": query,
-        "top_n": 5,
+        "top_n": 10,
         "retrieval_number": 10
     }
     # 发送 POST 请求
@@ -179,60 +179,35 @@ def request(kbName, query):
     # 获取响应体内容（假设响应为 JSON 格式）
     if response.status_code == 200:
         data = response.json()
-        # print(data, end='\n')
         quotes = [node["quote_text"] for node in data.get("data", {}).get("nodes", [])]
-        return quotes
+        quotes_str = "".join(quotes)
+        print([quotes_str])
+        return quotes_str
     else:
-        return []
+        return ""
 
-
-# 路由决策节点，异步函数
-async def routing_llm(state: VAState):
+# 预处理节点
+async def processing_llm(state: VAState):
     # 构造消息列表：系统提示+历史对话
-    messages = [SystemMessage(content=router_system_prompt), *state["messages"]]
-    # 让路由 LLM 作出决策
-    result = await router_llm.ainvoke(messages)
-    # 返回决策结果
-    return {"decision": result.routing}
+    messages = [SystemMessage(content=processor_system_prompt), state["messages"][-1]]
+    result = await processor_llm.ainvoke(messages)
+    print(result)
+
+    return {"processed": result.processing}
 
 # 从API获得检索结果
 async def getQuotes(state: VAState):
-    # 假定最后一条 HumanMessage 是用户输入
-    user_message = None
-    for msg in reversed(state["messages"]):
-        if isinstance(msg, HumanMessage):
-            user_message = msg.content
-            break
+    # 并发发起所有请求，收集所有协程对象
+    tasks = [
+        request(kb, subQuery)
+        for subQuery, kb in state["processed"].items()
+    ]
+    # 等待所有请求完成
+    quotes = await asyncio.gather(*tasks)
 
-    if user_message is None:
-        user_message = ""
-    decisions = state["decision"]
+    return {"quotes": quotes}
 
-    all_quotes = []
-
-    if len(decisions) >= 2:
-        substatements_result = await substatement_llm.ainvoke([SystemMessage(content=substatement_system_promt), user_message])
-        substatements = substatements_result.substatements
-        i = 0
-        for decision in decisions:
-            if decision != "None":
-                quotes = request(decision, substatements[i])
-                i += 1
-                for quote in quotes:
-                    all_quotes.append(quote)
-                return {"quotes": all_quotes}
-    elif len(decisions) == 1:
-        decision = decisions[0]
-        if decision != "None":
-            quotes = request(decision, user_message)
-            for quote in quotes:
-                all_quotes.append(quote)
-            return {"quotes": all_quotes}
-    # print(state["quotes"], end="\n")
-
-
-
-# 生成结果
+# 聊天输出
 async def chat(state: VAState):
     # 拼接知识库检索结果到对话上下文
     # print(state["quotes"], end="\n")
@@ -252,24 +227,16 @@ async def chat(state: VAState):
     result = await llm.ainvoke(messages)
     return {"output": result.content}
 
-# 导入 LangGraph 的 StateGraph 及节点标记
+# 构造 Langgraph
 from langgraph.graph import StateGraph, START, END
-
-# 创建一个有向图，描述对话流程，输入类型为 VAState
 graph_builder = StateGraph(VAState)
-
-# 添加路由节点和聊天节点
-graph_builder.add_node("routing", routing_llm)
+graph_builder.add_node("processing", processing_llm)
 graph_builder.add_node("getQuotes", getQuotes)
 graph_builder.add_node("chat", chat)
-
-# 设置流程：起点 -> 路由 -> 聊天 -> 终点
-graph_builder.add_edge(START, "routing")
-graph_builder.add_edge("routing", "getQuotes")
+graph_builder.add_edge(START, "processing")
+graph_builder.add_edge("processing", "getQuotes")
 graph_builder.add_edge("getQuotes", "chat")
 graph_builder.add_edge("chat", END)
-
-# 编译流程图，得到异步可执行的 graph
 graph = graph_builder.compile()
 
 # 定义异步生成器，驱动整个对话流程
@@ -363,7 +330,7 @@ async def chat_stream(request : ChatRequest):
 # 主程序，测试入口
 async def main():
     # 构造初始消息（用户问题）
-    messages = [HumanMessage(content="给我一些最近学院的新闻, 并给出学院的教授都有谁")]
+    messages = [HumanMessage(content="介绍一下邱德慧老师")]
     # 迭代输出模型回复
     async for type, chunk in arun(messages):
         if type == "text":
