@@ -54,6 +54,7 @@ processor_system_prompt = """
 ## 任务1
 ### 任务说明：
 从用户的问题中提炼出一个或多个适合知识库检索的子问题，要求子问题在保留完整提问信息的同时尽可能规范、精简，适合检索。
+如果用户问题中的指代不明确，请联系提供的上下文推断指代的对象。
 即使用户输入不是问句，也要当作问句处理，认为用户在询问。
 如果没有子问题，请输出"None"。
 
@@ -110,9 +111,11 @@ processor_system_prompt = """
 6.  子问题：首师大最近有哪些新闻？|首师大最近发了哪些通知？
     回答："首师大新闻"
 9.  子问题：
-# 输出格式
+# 最终输出格式
 {"<子问题1内容>": "<知识库1>", "<子问题2内容>": "<知识库2>"}
-例如：{"信工最近有什么新闻？": "信工新闻", "首师大有几个校区？", "首师大信息"}
+例如：
+{"信工最近有什么新闻？": "信工新闻", "首师大有几个校区？": "首师大信息"}
+{"今天天气怎么样？": "None", "学院最近的新闻有哪些？": "信工新闻"}
 """
 
 # 预处理模型实例化
@@ -189,7 +192,7 @@ async def request(kbName, query):
 # 预处理节点
 async def processing_llm(state: VAState):
     # 构造消息列表：系统提示+历史对话
-    messages = [SystemMessage(content=processor_system_prompt), state["messages"][-1]]
+    messages = [SystemMessage(content=processor_system_prompt), *state["messages"]]
     result = await processor_llm.ainvoke(messages)
     print(result)
 
