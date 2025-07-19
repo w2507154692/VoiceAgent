@@ -18,8 +18,8 @@ payload = {
         "retrieval_type": "embedding",
         "file_quote_max_length": 80000
     },
-    "kb_id": "ad3b36335ac94a13aeb597dbd9c09ab5",
-    "query": "班会",
+    "kb_id": "5accbf0b2c7f40b982888afb400ced59",
+    "query": "学院的地址是什么？",
     "top_n": 5,
     "retrieval_number": 10
 }
