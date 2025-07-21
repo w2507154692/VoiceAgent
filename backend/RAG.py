@@ -30,10 +30,10 @@ llm = ChatOpenAI(model=LLM_MODEL, base_url=LLM_BASE_URL, api_key=LLM_API_KEY)
 
 # 图信息
 class VAState(TypedDict):
-    messages: list[BaseMessage]   # 消息历史（对话上下文）
-    processed: dict               # 处理结果
+    messages: list[BaseMessage]  # 消息历史（对话上下文）
+    processed: dict  # 处理结果
     quotes: list[str]  # 知识库检索结果
-    output: str                   # 最终输出内容
+    output: str  # 最终输出内容
 
 # 预处理描述
 RoutingDescription = "将用户的问题拆解，并与一个知识库关联"
@@ -54,6 +54,7 @@ processor_system_prompt = """
 ## 任务1
 ### 任务说明：
 从用户的问题中提炼出一个或多个适合知识库检索的子问题，要求子问题在保留完整提问信息的同时尽可能规范、精简，适合检索。
+如果用户问题中的指代不明确，请联系提供的上下文推断指代的对象。
 即使用户输入不是问句，也要当作问句处理，认为用户在询问。
 如果没有子问题，请输出"None"。
 
@@ -88,8 +89,9 @@ processor_system_prompt = """
 10. 问题：你好！
     回答：["None"]
 ## 任务2
-### 任务说明：将每个拆分得到的子问题与某一个知识库相关联对应，用于查询。知识库判断逻辑
-- "信工新闻": 对应有关学院新闻的问题，包含学院的新闻、某个教师的新闻等信息。
+### 任务说明：将每个拆分得到的子问题与某一个知识库相关联对应，用于查询。
+知识库判断逻辑
+- "信工新闻": 对应有关学院新闻的问题，包含学院的新闻、某个教师的新闻、某个教师的活动等信息。
 - "首师大信息": 对应有关首都师范大学基本信息的问题，包含校区、领导等组织机构信息，学校的概况等信息。
 - "信工教师": 对应有关信息工程学院的某个教师信息的问题，包含教师的基本信息、简历等固定信息。
 - "信工学生": 对应有关信息工程学院的学生情况的问题，包含学生信息虚拟表格、班级、成绩等动态信息。
@@ -186,14 +188,16 @@ async def request(kbName, query):
     else:
         return ""
 
+
 # 预处理节点
 async def processing_llm(state: VAState):
     # 构造消息列表：系统提示+历史对话
-    messages = [SystemMessage(content=processor_system_prompt), state["messages"][-1]]
+    messages = [SystemMessage(content=processor_system_prompt), *state["messages"]]
     result = await processor_llm.ainvoke(messages)
     print(result)
 
     return {"processed": result.processing}
+
 
 # 从API获得检索结果
 async def getQuotes(state: VAState):
@@ -206,6 +210,7 @@ async def getQuotes(state: VAState):
     quotes = await asyncio.gather(*tasks)
 
     return {"quotes": quotes}
+
 
 # 聊天输出
 async def chat(state: VAState):
@@ -227,8 +232,10 @@ async def chat(state: VAState):
     result = await llm.ainvoke(messages)
     return {"output": result.content}
 
+
 # 构造 Langgraph
 from langgraph.graph import StateGraph, START, END
+
 graph_builder = StateGraph(VAState)
 graph_builder.add_node("processing", processing_llm)
 graph_builder.add_node("getQuotes", getQuotes)
@@ -238,6 +245,7 @@ graph_builder.add_edge("processing", "getQuotes")
 graph_builder.add_edge("getQuotes", "chat")
 graph_builder.add_edge("chat", END)
 graph = graph_builder.compile()
+
 
 # 定义异步生成器，驱动整个对话流程
 async def arun(messages) -> AsyncGenerator[tuple[str, str], None]:
@@ -258,18 +266,22 @@ async def arun(messages) -> AsyncGenerator[tuple[str, str], None]:
         elif mode == "updates":
             yield ("updates", chunk)
 
+
 class MessageItem(BaseModel):
     role: str
     content: str
     timestamp: int
+
 
 class ChatRequest(BaseModel):
     message: str
     history: List[MessageItem]
     config: dict
 
+
 # api路由
 router = APIRouter()
+
 
 # 安全将json转str
 def safe_json(obj):
@@ -287,23 +299,23 @@ def safe_json(obj):
     else:
         return obj
 
+
 # 发送问题时调用
 @router.post("/api/chat")
-async def chat_stream(request : ChatRequest):
+async def chat_stream(request: ChatRequest):
     message = request.message
     history = request.history
-    contextCount = int(request.config["contextCount"])  #获取需要保存上下文的最大个数
-    contextTime = int(request.config["contextTime"])    #获取需要保存上下文的最大时间
+    contextCount = int(request.config["contextCount"])  # 获取需要保存上下文的最大个数
+    contextTime = int(request.config["contextTime"])  # 获取需要保存上下文的最大时间
     current_time = request.history[-2].timestamp
     print(request)
-    
 
     messages = []
 
     # # 构造消息历史
     # history = req_json.get("history", [])
-    for msg in history[-(contextCount+1)*2:-2]:
-        if current_time - msg.timestamp > contextTime * 60000:  #处理时间（毫秒）
+    for msg in history[-(contextCount + 1) * 2:-2]:
+        if current_time - msg.timestamp > contextTime * 60000:  # 处理时间（毫秒）
             continue
         if msg.role == "user":
             messages.append(HumanMessage(content=msg.content))
@@ -326,6 +338,7 @@ async def chat_stream(request : ChatRequest):
                 yield json.dumps(["langgraph", safe_json(chunk)], ensure_ascii=False) + '\n<<<END>>>\n'
 
     return StreamingResponse(event_generator(), media_type="text/plain")
+
 
 # 主程序，测试入口
 async def main():

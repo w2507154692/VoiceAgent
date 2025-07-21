@@ -31,6 +31,16 @@ from dataclasses import dataclass
 from RAG import arun
 from transcription import rewrite_text
 from langchain_core.messages import AIMessage, ToolMessage, HumanMessage, SystemMessage
+import time
+from opentelemetry.exporter.otlp.proto.http.trace_exporter import OTLPSpanExporter
+from opentelemetry.sdk import trace as trace_sdk
+from opentelemetry.sdk.trace.export import SimpleSpanProcessor
+from openinference.instrumentation.langchain import LangChainInstrumentor
+
+endpoint = "http://192.168.103.21:6006/v1/traces"
+tracer_provider = trace_sdk.TracerProvider()
+tracer_provider.add_span_processor(SimpleSpanProcessor(OTLPSpanExporter(endpoint)))
+LangChainInstrumentor().instrument(tracer_provider=tracer_provider)
 
 # 设置日志记录器，名为 basic-agent
 logger = logging.getLogger("basic-agent")
@@ -80,6 +90,7 @@ class SimpleAgent(Agent):
             instructions=INSTRUCTIONS,
         )
         self.messages = []
+        self.last_interaction_time = time.time()
 
     # async：异步函数
     # 进入会话时发出自我介绍
@@ -87,6 +98,7 @@ class SimpleAgent(Agent):
         # 使用asyncio.gather同时执行两个异步任务
         self_introduce = "你好,我是新智智能体,期待与你对话"
         self.messages.append(AIMessage(content=self_introduce))
+        self.last_interaction_time = time.time()
         await asyncio.gather(
             self.session.say(self_introduce),
         )
@@ -95,8 +107,14 @@ class SimpleAgent(Agent):
     async def on_user_turn_completed(
             self, turn_ctx: ChatContext, new_message: ChatMessage,
     ) -> None:
+        current_time = time.time()
+        # 判断是否进入静默期（从最后一次交互开始超过5分钟）
+        if current_time - self.last_interaction_time > 300:  #300秒为5分钟
+            self.messages.clear()
+
         user_input = new_message.text_content
         self.messages.append(HumanMessage(content=user_input))
+        self.last_interaction_time = time.time()  # 更新交互时间
         await self.session.say('好的,请稍等')
 
     # LLM 节点
@@ -106,6 +124,7 @@ class SimpleAgent(Agent):
                 yield text
             elif type == "message":
                 self.messages.append(AIMessage(content=text))
+                self.last_interaction_time = time.time()
 
     # TTS 节点，对文本先 rewrite_text，再调用默认 TTS 节点合成音频
     async def tts_node(self, text: AsyncIterable[str], model_settings: ModelSettings) -> AsyncIterable[rtc.AudioFrame]:
