@@ -70,7 +70,7 @@ tts = openai.TTS(
     model="CosyVoice-300M-Sft",
     base_url="http://192.168.103.21:31091/spiritx-api/v1",
     api_key=API_KEY,
-    voice=Voice_color
+    # voice=Voice_color
 )
 
 # 设置系统指令和快速回复
