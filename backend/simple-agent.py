@@ -67,7 +67,7 @@ llm = openai.LLM(
 
 # 配置文本转语音（TTS）模块
 tts = openai.TTS(
-    model="Kokoro-82M-v1.1-zh",
+    model="CosyVoice-300M-Sft",
     base_url="http://192.168.103.21:31091/spiritx-api/v1",
     api_key=API_KEY,
     voice=Voice_color
