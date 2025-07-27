@@ -24,7 +24,7 @@ from livekit.plugins.turn_detector.multilingual import MultilingualModel
 from livekit.agents.voice import MetricsCollectedEvent
 from livekit.agents import ChatContext, ChatMessage
 import asyncio
-from typing import AsyncIterable, AsyncGenerator
+from typing import AsyncIterable, AsyncGenerator, Coroutine, Any
 import uuid
 import aiohttp
 from dataclasses import dataclass
@@ -91,8 +91,16 @@ class SimpleAgent(Agent):
         )
         self.messages = []
         self.last_interaction_time = time.time()
+        # self.task1 = None
+        # self.task2 = None
+        # self.task3 = None
+        # self.task4 = None
 
-    # async：异步函数
+    async def get_task(self, time, fill_word):
+        handle = self.session.say(fill_word)
+        await asyncio.sleep(time)
+        handle.interrupt()
+
     # 进入会话时发出自我介绍
     async def on_enter(self):
         # 使用asyncio.gather同时执行两个异步任务
@@ -115,7 +123,18 @@ class SimpleAgent(Agent):
         user_input = new_message.text_content
         self.messages.append(HumanMessage(content=user_input))
         self.last_interaction_time = time.time()  # 更新交互时间
-        await self.session.say('好的,请稍等')
+
+        print("/" * 100)
+        self.task1 = asyncio.create_task(self.get_task(0, "好的。"))
+        self.task2 = asyncio.create_task(self.get_task(3, "请等等。"))
+        self.task3 = asyncio.create_task(self.get_task(5, "请再稍等一会儿。"))
+        self.task4 = asyncio.create_task(self.get_task(8, "马上就好。"))
+        # await asyncio.gather(
+        #     self.task1,
+        #     self.task2,
+        #     self.task3,
+        #     self.task4,
+        # )
 
     # LLM 节点
     async def llm_node(self, chat_ctx, tools, model_settings):
@@ -125,6 +144,15 @@ class SimpleAgent(Agent):
             elif type == "message":
                 self.messages.append(AIMessage(content=text))
                 self.last_interaction_time = time.time()
+            elif type == "updates":
+                if self.task1:
+                    self.task1.cancel()
+                if self.task2:
+                    self.task2.cancel()
+                if self.task3:
+                    self.task3.cancel()
+                if self.task4:
+                    self.task4.cancel()
 
     # TTS 节点，对文本先 rewrite_text，再调用默认 TTS 节点合成音频
     async def tts_node(self, text: AsyncIterable[str], model_settings: ModelSettings) -> AsyncIterable[rtc.AudioFrame]:
@@ -136,7 +164,6 @@ class SimpleAgent(Agent):
 
         async for frame in Agent.default.tts_node(self, process_text(), model_settings):
             yield frame
-
 
 # 预热函数，启动时预加载 VAD 模型，防止后续加载耗时
 def prewarm(proc: JobProcess):

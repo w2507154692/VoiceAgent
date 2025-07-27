@@ -280,7 +280,11 @@ async def arun(messages) -> AsyncGenerator[tuple[str, str], None]:
             if info["langgraph_node"] == "chat":
                 yield ("text", chunk.content)
         elif mode == "updates":
-            yield ("updates", chunk)
+            print("-" * 100)
+            print(chunk)
+            node, info = next(iter(chunk.items()))
+            if node == "processing":
+                yield ("updates", "")
 
 
 class MessageItem(BaseModel):
