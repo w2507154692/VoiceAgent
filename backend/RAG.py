@@ -35,16 +35,74 @@ class VAState(TypedDict):
     quotes: list[str]  # 知识库检索结果
     output: str  # 最终输出内容
 
-# 预处理描述
-RoutingDescription = "将用户的问题拆解，并与一个知识库关联"
+# 预处理模型1
+ProcessingDescription1 = "将用户的问题拆解成若干子问题"
+ProcessingHandler1 = List[str]
+class Processing1(BaseModel):
+    processing1: ProcessingHandler1 = Field(description=ProcessingDescription1)
+processor_system_prompt1 = '''
+#角色
+你是一个资深的用户问题拆解专家，擅长把用户的问题拆分成一个或若干个子问题
 
-# 路由处理类型
+#任务说明
+如果输入中包含多个问句，那么你需要拆分这几个问句。
+如果输入中只包含一个问句，那么不用拆分，优化后直接输出这个问句。
+如果问题中的指代不明确，请联系提供的上下文推断指代的对象。  
+即使输入不是问句，也要当作问句处理，认为用户在询问。  
+
+#输入格式
+"<输入的问题以及对话上下文>"
+
+#输出格式
+["<子问题1>","<子问题2>","<子问题3>"]
+
+#例子
+1.  问题：陈文龙教授是什么职称？他最近有什么新闻？  
+    回答：["陈文龙教授什么职称？", "陈文龙教授最近有什么新闻？"]  
+    // 对多重并列提问进行拆分  
+2.  问题：信工学院很厉害，请问信工学院有多少名学生？  
+    回答：["信工学院有多少名学生？"]  
+    // 去除非问题性句子  
+3.  问题：你好，我想知道首师大一共有几个校区？谢谢！  
+    回答：["首师大有几个校区？"]  
+    // 去除废话或寒暄语  
+4.  问题：首师大去年和今年的新闻分别有哪些？  
+    回答：["首师大去年有什么新闻？", "首师大今年有什么新闻？"]  
+    // 对不同对象或时间的问题拆分  
+5.  问题：学院领导和校长是谁？  
+    回答：["首师大去年有什么新闻？", "首师大今年有什么新闻？"]  
+    // 补全简称、别称、或者指代  
+6.  问题：校长是谁？他最近有啥活动？  
+    回答：["校长是谁？", "校长最近的活动？"]  
+    // 补全简称、别称、或者指代  
+7.  问题：我忘了信工学院的地址了，能告诉我吗？  
+    回答：["信工学院地址是什么？"]  
+    // 规范口语化问题  
+8.  问题：陈文龙教授今年多大？  
+    回答：["陈文龙教授基本信息是什么？"]  
+    // 对较为精确的问题扩大问题范围  
+9.  问题：学院的副院长。  
+    回答：["学院的副院长是谁？"]  
+    // 不是问句形式，也要当作问句处理。  
+10. 问题：你好！  
+    回答：["你好！"]  
+'''
+processor_llm1 = llm.with_structured_output(Processing1)
+
+# 预处理模型2
+ProcessingDescription2 = "输入若干个问题，将每个问题关联到一个知识库"
 RoutingHandler = Literal["None", "信工新闻", "首师大信息", "信工教师", "信工学生", "信工基本信息", "首师大新闻"]
+ProcessingHandler2 = Dict[str, RoutingHandler]
+class Processing2(BaseModel):
+    processing: ProcessingHandler2 = Field(description=ProcessingDescription2)
+processor_system_prompt2 = '''
+#角色
+你是一个资深的用户问题处理专家，擅长把用户的问题关联到某一个知识库
 
-# 定义预处理模块的输出结构
-class Processing(BaseModel):
-    processing: Dict[str, RoutingHandler] = Field(description=RoutingDescription)
+#任务说明
+你要根据问题的含义，将输入的每一个问题关联到某一个知识库。  
 
+<<<<<<< HEAD
 # 预处理系统提示词
 processor_system_prompt = """
 # 角色
@@ -91,9 +149,40 @@ processor_system_prompt = """
    输出：{"问候语": "None"}
    
 """
+=======
+#输入格式
+"用户问题（可能包含若个子问题）"
 
-# 预处理模型实例化
-processor_llm = llm.with_structured_output(Processing)
+#输出格式
+{"<问题1>":"<知识库1>", "<问题2>":"<知识库2>", "<问题3>":"<知识库3>"}
+>>>>>>> last
+
+#知识库判断逻辑
+- "信工新闻": 对应有关学院新闻的问题，包含学院的新闻、某个教师的新闻、某个教师的活动等信息。  
+- "首师大信息": 对应有关首都师范大学基本信息的问题，包含校区、领导等组织机构信息，学校的概况等信息。  
+- "信工教师": 对应有关信息工程学院的某个教师信息的问题，包含教师的基本信息、简历等固定信息。  
+- "信工学生": 对应有关信息工程学院的学生情况的问题，包含学生信息虚拟表格、班级、成绩等动态信息。  
+- "信工基本信息": 对应有关信息工程学院组织机构和概况的问题，包含专业设置、领导信息、社会服务、合作交流等固定信息。  
+- "首师大新闻": 对应有关首都师范念大学焦点新闻和通知公告的问题，包含首都师范大学的新闻、各类会议、社会活动等信息。  
+- "None": 对应不属于任何知识库的信息。**如果用户的问题与首都师范大学或信息工程学院无关，请选择此项**  
+
+#例子
+1.  输入：学院最近的新闻有哪些？首师大的校长是谁？
+    输出：{"学院最近的新闻有哪些？": "信工新闻", "陈文龙教授最近的新闻有哪些？": "信工新闻"}  
+2.  输入：首师大有哪些校区？首师大的校长是谁？
+    输出：{"首师大有哪些校区？": "首师大信息", "首师大的校长是谁？": "首师大信息"}
+3.  输入：陈文龙教授的基本信息是什么？
+    输出：{"陈文龙教授的基本信息是什么？": "信工教师"}
+4.  输入：23届学生的基本信息是什么？23届有哪些学生竞赛获奖了？
+    输出：{"23届学生的基本信息是什么？": "信工学生", "23届有哪些学生竞赛获奖了？": "信工学生"}
+5.  输入：信工学院对外有哪些合作交流项目？信工的院长是谁？
+    输出：{"信工学院对外有哪些合作交流项目？": "信工基本信息", "信工的院长是谁？": "信工基本信息"}
+6.  输入：首师大最近有哪些新闻？首师大最近发了哪些通知？
+    输出：{"首师大最近有哪些新闻？": "首师大新闻", "首师大最近发了哪些通知？": "首师大新闻"}
+7.  输入：你好！
+    输出：{"你好！": "None}
+'''
+processor_llm2 = llm.with_structured_output(Processing2)
 
 # 知识库搜索API地址
 kbSearchURL = 'http://192.168.103.21:11090/ai-supremegpt/api/kb/kb_search'
@@ -163,12 +252,13 @@ async def request(kbName, query):
     else:
         return ""
 
-
 # 预处理节点
 async def processing_llm(state: VAState):
     # 构造消息列表：系统提示+历史对话
-    messages = [SystemMessage(content=processor_system_prompt), *state["messages"]]
-    result = await processor_llm.ainvoke(messages)
+    messages1 = [SystemMessage(content=processor_system_prompt1), *state["messages"]]
+    sub_query = await processor_llm1.ainvoke(messages1)
+    messages2 = [SystemMessage(content=processor_system_prompt2), HumanMessage(content="".join(sub_query.processing1))]
+    result = await processor_llm2.ainvoke(messages2)
     print(result)
 
     return {"processed": result.processing}
