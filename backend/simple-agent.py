@@ -115,7 +115,7 @@ class SimpleAgent(Agent):
         user_input = new_message.text_content
         self.messages.append(HumanMessage(content=user_input))
         self.last_interaction_time = time.time()  # 更新交互时间
-        await self.session.say('好的,请稍等')
+        self.session.say('好的,请稍等')
 
     # LLM 节点
     async def llm_node(self, chat_ctx, tools, model_settings):
