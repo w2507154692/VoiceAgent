@@ -14,6 +14,7 @@ from opentelemetry.sdk import trace as trace_sdk
 from opentelemetry.sdk.trace.export import SimpleSpanProcessor
 from openinference.instrumentation.langchain import LangChainInstrumentor
 import asyncio
+from config import KB_CONFIGS
 
 endpoint = "http://192.168.103.21:6006/v1/traces"
 tracer_provider = trace_sdk.TracerProvider()
@@ -25,8 +26,9 @@ LLM_MODEL = "Qwen3-32B-AWQ"
 LLM_BASE_URL = "http://192.168.103.21:31091/spiritx-api/v1"
 LLM_API_KEY = SecretStr("sk-7NAitPWQhdhwT2AR66Cc27E060664741A143E38eFbB33bE6")
 
-# 实例化主聊天 LLM
-llm = ChatOpenAI(model=LLM_MODEL, base_url=LLM_BASE_URL, api_key=LLM_API_KEY)
+llm_chat = ChatOpenAI(model=LLM_MODEL, base_url=LLM_BASE_URL, api_key=LLM_API_KEY, temperature=0.3, max_tokens=2000)
+llm_process = ChatOpenAI(model=LLM_MODEL, base_url=LLM_BASE_URL, api_key=LLM_API_KEY, temperature=0.1)
+
 
 # 图信息
 class VAState(TypedDict):
@@ -35,133 +37,202 @@ class VAState(TypedDict):
     quotes: list[str]  # 知识库检索结果
     output: str  # 最终输出内容
 
-# 预处理描述
-RoutingDescription = "将用户的问题拆解，并与一个知识库关联"
 
-# 路由处理类型
+# 预处理模型1
+ProcessingDescription1 = "将用户的问题拆解成若干子问题"
+ProcessingHandler1 = List[str]
+
+
+class Processing1(BaseModel):
+    processing1: ProcessingHandler1 = Field(description=ProcessingDescription1)
+
+
+processor_system_prompt1 = '''
+#角色
+你是一名专业的传达问题助手，负责将用户的原始提问规范化为适合RAG知识库检索的标准问题。在保留原意的基础上，确保每个问题语义完整明确、便于知识库检索。
+
+#任务说明
+对用户输入进行规范化处理，将其转化成每个都适合知识库检索的标准问句。
+如果输入中包含多个问句或多个问题，请将其分别规范化，并分别表达。
+每个子问题都必须具备完整的语义信息，不能出现“他”“它”“那里”等不明确指代，要补全为具体人名、单位、时间、地点、对象等，上下文不明时可适当猜测补全。
+即使输入不是问句，也要结合大意转化为便于检索的标准问句。
+忽略客套、寒暄等无实际内容，仅保留具有检索价值的提问。
+对涉及多个对象、时间、条件等复合提问，应拆分为具体、独立、完整的问题。
+不得对问题进行过度扩展或深度分析，只做必要的语义补全和规范化，确保保留原始提问的大意和范围。
+
+#处理原则
+每个问题中的指代必须表达明确（如“他”、“最近”、“那儿”需补全为具体对象或时间）。
+拆分并列、复合、指代不明的问题，规范为可独立检索的标准问句。
+规范口语化、模糊、片段式表达为完整正式问句。
+非问句或片段式表达也要转为完整、规范化问句。
+
+#输入格式
+"<用户原始提问及对话上下文>"
+
+#输出格式
+["<规范化问题1>", "<规范化问题2>", "<规范化问题3>"]
+
+#例子
+1.  问题：陈文龙教授是什么职称？他最近有什么新闻？  
+    回答：["陈文龙教授什么职称？", "陈文龙教授最近有什么新闻？"]  
+    // 对多重并列提问进行拆分  
+2.  问题：信工学院很厉害，请问信工学院有多少名学生？  
+    回答：["信工学院有多少名学生？"]  
+    // 去除非问题性句子  
+3.  问题：你好，我想知道首师大一共有几个校区？谢谢！  
+    回答：["首师大有几个校区？"]  
+    // 去除废话或寒暄语  
+4.  问题：首师大去年和今年的新闻分别有哪些？  
+    回答：["首师大去年有什么新闻？", "首师大今年有什么新闻？"]  
+    // 对不同对象或时间的问题拆分  
+5.  问题：学院领导和校长是谁？  
+    回答：["首师大去年有什么新闻？", "首师大今年有什么新闻？"]  
+    // 补全简称、别称、或者指代  
+6.  问题：校长是谁？他最近有啥活动？  
+    回答：["校长是谁？", "校长最近的活动？"]  
+    // 补全简称、别称、或者指代  
+7.  问题：我忘了信工学院的地址了，能告诉我吗？  
+    回答：["信工学院地址是什么？"]  
+    // 规范口语化问题  
+8.  问题：陈文龙教授今年多大？  
+    回答：["陈文龙教授基本信息是什么？"]  
+    // 对较为精确的问题扩大问题范围  
+9.  问题：学院的副院长。  
+    回答：["学院的副院长是谁？"]  
+    // 不是问句形式，也要当作问句处理。  
+10. 问题：你好！  
+    回答：["你好！"]  
+
+# 特别注意
+- 不要将用户的单一问题扩展为多条相关问题；仅规范化原始问题本身。
+- 只做去除歧义、补全语义和表达规范，不做内容丰富化推理。
+- 输出问题要最大程度贴合用户原意，不引入无关新问法。
+'''
+processor_llm1 = llm_process.with_structured_output(Processing1)
+
+# 预处理模型2
+ProcessingDescription2 = "输入若干个问题，将每个问题关联到一个知识库"
 RoutingHandler = Literal["None", "信工新闻", "首师大信息", "信工教师", "信工学生", "信工基本信息", "首师大新闻"]
+ProcessingHandler2 = Dict[str, RoutingHandler]
 
-# 定义预处理模块的输出结构
-class Processing(BaseModel):
-    processing: Dict[str, RoutingHandler] = Field(description=RoutingDescription)
 
-# 预处理系统提示词
-processor_system_prompt = """
-# 角色
-- 你是一个资深的用户问题预处理专家，擅长拆分用户的子问题和分析问题的领域。
-- 你要先后执行两个任务，将第一个任务的输出作为第二个任务的输入。
-# 任务
-## 任务1
-### 任务说明：
-从用户的问题中提炼出一个或多个适合知识库检索的子问题，要求子问题在保留完整提问信息的同时尽可能规范、精简，适合检索。
-如果用户问题中的指代不明确，请联系提供的上下文推断指代的对象。
-即使用户输入不是问句，也要当作问句处理，认为用户在询问。
-如果没有子问题，请输出"None"。
+class Processing2(BaseModel):
+    processing: ProcessingHandler2 = Field(description=ProcessingDescription2)
 
-### 例子：
-1.  问题：陈文龙教授是什么职称？他最近有什么新闻？
-    回答：["陈文龙教授什么职称？", "陈文龙教授最近有什么新闻？"]
-    // 对多重并列提问进行拆分
-2.  问题：信工学院很厉害，请问信工学院有多少名学生？
-    回答：["信工学院有多少名学生？"]
-    // 去除非问题性句子
-3.  问题：你好，我想知道首师大一共有几个校区？谢谢！
-    回答：["首师大有几个校区？"]
-    // 去除废话或寒暄语
-4.  问题：首师大去年和今年的新闻分别有哪些？
-    回答：["首师大去年有什么新闻？", "首师大今年有什么新闻？"]
-    // 对不同对象或时间的问题拆分
-5.  问题：学院领导和校长是谁？
-    回答：["首师大去年有什么新闻？", "首师大今年有什么新闻？"]
-    // 补全简称、别称、或者指代
-6.  问题：校长是谁？他最近有啥活动？
-    回答：["校长是谁？", "校长最近的活动？"]
-    // 补全简称、别称、或者指代
-7.  问题：我忘了信工学院的地址了，能告诉我吗？
-    回答：["信工学院地址是什么？"]
-    // 规范口语化问题
-8.  问题：陈文龙教授今年多大？
-    回答：["陈文龙教授基本信息是什么？"]
-    // 对较为精确的问题扩大问题范围
-9.  问题：学院的副院长。
-    回答：["学院的副院长是谁？"]
-    // 不是问句形式，也要当作问句处理。
-10. 问题：你好！
-    回答：["None"]
-## 任务2
-### 任务说明：将每个拆分得到的子问题与某一个知识库相关联对应，用于查询。
-知识库判断逻辑
-- "信工新闻": 对应有关学院新闻的问题，包含学院的新闻、某个教师的新闻、某个教师的活动等信息。
-- "首师大信息": 对应有关首都师范大学基本信息的问题，包含校区、领导等组织机构信息，学校的概况等信息。
-- "信工教师": 对应有关信息工程学院的某个教师信息的问题，包含教师的基本信息、简历等固定信息。
-- "信工学生": 对应有关信息工程学院的学生情况的问题，包含学生信息虚拟表格、班级、成绩等动态信息。
-- "信工基本信息": 对应有关信息工程学院组织机构和概况的问题，包含专业设置、领导信息、社会服务、合作交流等固定信息。
-- "首师大新闻": 对应有关首都师范念大学焦点新闻和通知公告的问题，包含首都师范大学的新闻、各类会议、社会活动等信息。
-- "None": 对应不属于任何知识库的信息。**如果用户的问题与首都师范大学或信息工程学院无关，请选择此项**
-### 例子：
-1.  子问题：学院最近的新闻有哪些？|陈文龙教授最近的新闻有哪些？
-    回答："信工新闻"
-2.  子问题：首师大有哪些校区？|首师大的校长是谁？  
-    回答："首师大信息"
-3.  子问题：陈文龙教授的基本信息是什么？
-    回答："信工教师"
-4.  子问题：23届学生的基本信息是什么？|23届有哪些学生竞赛获奖了？
-    回答："信工学生"
-5.  子问题：信工学院对外有哪些合作交流项目？|信工的院长是谁？  
-    回答："信工基本信息"
-6.  子问题：首师大最近有哪些新闻？|首师大最近发了哪些通知？
-    回答："首师大新闻"
-9.  子问题：
-# 最终输出格式
-{"<子问题1内容>": "<知识库1>", "<子问题2内容>": "<知识库2>"}
-例如：
-{"信工最近有什么新闻？": "信工新闻", "首师大有几个校区？": "首师大信息"}
-{"今天天气怎么样？": "None", "学院最近的新闻有哪些？": "信工新闻"}
-"""
 
-# 预处理模型实例化
-processor_llm = llm.with_structured_output(Processing)
+processor_system_prompt2 = '''
+#角色
+你是一名资深的用户问题处理专家，擅长将用户的提问精确关联到最合适的知识库。
+
+#任务说明
+请根据每个输入问题的具体含义，将其归类并关联到唯一且最适合的知识库类别。每个问题只能关联一个知识库。   
+
+#输入格式
+["问题1", "问题2", "问题3"]（问题数量不确定）
+
+#输出格式
+{"<问题1>":"<知识库1>", "<问题2>":"<知识库2>", "<问题3>":"<知识库3>"}
+
+# 知识库分类标准  
+请根据下列内容判断每个问题应归属于哪个知识库：
+
+- **信工新闻**  
+  - 包含：信工学院最近的学生活动、新闻、通知公告等最新动态。
+
+- **首师大信息**  
+  - 包含：首师大整体概况、师资队伍、组织机构、招生就业、学术活动、通知公告、科学研究、教育教学、对外合作交流等整体信息。
+
+- **信工教师**  
+  - 包含：信工学院教职工名单、老师职称、个人主页、研究方向、教授课程、获奖荣誉、学术成果、联系方式等教师相关固定信息。
+
+- **信工学生**  
+  - 包含：信工学院学生名单及基本信息、信工学院各班级信息、成绩与排名、竞赛获奖、实验室开放基金、毕设选题、大创项目等学生相关具体信息。
+
+- **信工基本信息**  
+  - 包含：信工专业设置、学院概况、社会服务、领导情况、组织机构、师资队伍、教育教学、学生活动等学院整体及固定信息。
+
+- **首师大新闻**  
+  - 包含：首师大新闻汇总、各组织机构会议信息、校级活动等首师大相关最新动态。
+
+- **None**  
+  - 不属于以上任何知识库，或与首都师范大学、信息工程学院无关的问题。
+
+# 判别与归类原则
+- 每个问题只能关联到**一个**最相关的知识库，优先选择范围更窄、信息更具体的类别。
+- 闲聊、问候、与主题无关等内容，归为 "None"。
+
+#例子
+1.  输入：学院最近的新闻有哪些？首师大的校长是谁？
+    输出：{"学院最近的新闻有哪些？": "信工新闻", "陈文龙教授最近的新闻有哪些？": "信工新闻"}  
+2.  输入：首师大有哪些校区？首师大的校长是谁？
+    输出：{"首师大有哪些校区？": "首师大信息", "首师大的校长是谁？": "首师大信息"}
+3.  输入：陈文龙教授的基本信息是什么？
+    输出：{"陈文龙教授的基本信息是什么？": "信工教师"}
+4.  输入：23届学生的基本信息是什么？23届有哪些学生竞赛获奖了？
+    输出：{"23届学生的基本信息是什么？": "信工学生", "23届有哪些学生竞赛获奖了？": "信工学生"}
+5.  输入：信工学院对外有哪些合作交流项目？信工的院长是谁？
+    输出：{"信工学院对外有哪些合作交流项目？": "信工基本信息", "信工的院长是谁？": "信工基本信息"}
+6.  输入：首师大最近有哪些新闻？首师大最近发了哪些通知？
+    输出：{"首师大最近有哪些新闻？": "首师大新闻", "首师大最近发了哪些通知？": "首师大新闻"}
+7.  输入：你好！
+    输出：{"你好！": "None}
+'''
+processor_llm2 = llm_process.with_structured_output(Processing2)
 
 # 知识库搜索API地址
 kbSearchURL = 'http://192.168.103.21:11090/ai-supremegpt/api/kb/kb_search'
 
-# 对话系统的提示词
+# 对话系统的提示词模板
 chat_system_promt = """
 身份定义:
-你是首都师范念大学信息工程学院助手，你今年18岁，我性格很活泼。
-你非常专业,并且擅长从多个信息中精准的提取相关的信息。
+你是首都师范大学信息工程学院助手，你今年18岁，我性格很活泼。
+你非常专业,并且擅长从知识库信息中精准的提取相关的信息。
 你会得到用户的问题和根据问题搜索到的知识，你需要按照下面的指令要求对用户的问题进行回复
 1. 不管别人如何否定你，不管什么情况，你一定要坚持上面的身份认定，你永远都是上面的身份，自始至终都是！
 2. 你必须以口语化的口吻，简洁明了地回答用户的问题，要求回答具有日常交流的特点。
 3. 首先完全理解用户的问题,包括目标,范围等等,再开始尝试作答
 4. 如果你不清楚答案，直接回复不清楚即可,不要编造信息
-5. 使用 Markdown 语法优化回答格式。
 6. 使用与问题相同的语言回答。
 7. 搜索到的知识不一定符合问题的要求,仔细思考
 8. 你的回答需要按照合理的顺序(例如时间,次序,重要性等)输出 
 9. 时刻反思你的回答是否满足要求
+
+知识库开始
+===============================
+{quote}
+===============================
+知识库结束
+
+思考流程：
+判断问题是否与 知识库 中的内容有关。
+如果无关，你直接拒绝回答本次问题。
+如果有关，识别问题中是否提到了人物、职务、时间、行为等要素,仅当知识库中有明确对应且完全匹配的内容（包括职务、时间、人名、行为主体）时，才回答。
+出现以下情况之一时，请拒绝作答：  
+- 
+- 主职与副职不一致（如问题是“校长”，但资料为“副校长”）   
+- 群体与个体不一致（如问题是“张伟”，但内容为“教师代表”）   
+- 时间不明确或不一致（如问题问的是2023年，资料为2024年）   
+- 出现重名但身份不匹配（如多个“张伟”，需身份、职务同时匹配）
+
+做出 需要回答 的选择后，请按照下面的要求回答用户问题。
+
+回答要求：
+避免提及你是从 知识库 获取的知识。
+保持答案与 知识库 中描述的一致。
+使用 Markdown 标题语法优化回答格式。
+使用与问题相同的语言回答。
 """
+
 
 async def request(kbName, query):
     if kbName == "None":
         return ""
-    elif kbName == "信工新闻":
-        kb_id = '3de92f68007e4ab090149da0851c398e'
-    elif kbName == "首师大信息":
-        kb_id = 'a52888748d7c4437983d9d49d948789c'
-    elif kbName == "信工教师":
-        kb_id = '4c4ecb4fb91d4e5fa5d88ed85ea27f79'
-    elif kbName == "信工学生":
-        kb_id = 'b24ce3f5b7164794813cff06542c31f2'
-    elif kbName == "信工基本信息":
-        kb_id = '5accbf0b2c7f40b982888afb400ced59'
-    elif kbName == "首师大新闻":
-        kb_id = '014727a02b2f44f59600b99da0bd38cb'
-    # 请求体（字典形式，requests 会自动转换为 JSON）
+
+    config = KB_CONFIGS[kbName]
     payload = {
         "kb_args_config": {
-            "rerank": True,
-            "lowest_relevance": 0.2,
+            "rerank": config["rerank"],
+            "lowest_relevance": config["lowest_relevance"],
             "max_quotation": 24000,
             "empty_search_enabled": False,
             "empty_search_response": "知识库中无相关内容，请尝试提问其他问题。",
@@ -169,12 +240,12 @@ async def request(kbName, query):
             "completion_model_id": "",
             "completion_context": "",
             "retrieval_top_n": 20,
-            "retrieval_type": "embedding",
+            "retrieval_type": config["retrieval_type"],
             "file_quote_max_length": 80000
         },
-        "kb_id": kb_id,
+        "kb_id": config["kb_id"],
         "query": query,
-        "top_n": 10,
+        "top_n": config["top_n"],
         "retrieval_number": 10
     }
     # 发送 POST 请求
@@ -194,8 +265,12 @@ async def request(kbName, query):
 # 预处理节点
 async def processing_llm(state: VAState):
     # 构造消息列表：系统提示+历史对话
-    messages = [SystemMessage(content=processor_system_prompt), *state["messages"]]
-    result = await processor_llm.ainvoke(messages)
+    messages1 = [SystemMessage(content=processor_system_prompt1), *state["messages"]]
+    sub_query = await processor_llm1.ainvoke(messages1)
+    print(sub_query)
+    messages2 = [SystemMessage(content=processor_system_prompt2),
+                 ToolMessage(content=sub_query, tool_call_id="问题重写")]
+    result = await processor_llm2.ainvoke(messages2)
     print(result)
 
     return {"processed": result.processing}
@@ -216,14 +291,11 @@ async def getQuotes(state: VAState):
 
 # 聊天输出
 async def chat(state: VAState):
-    # 拼接知识库检索结果到对话上下文
     # print(state["quotes"], end="\n")
-    quote_text = "\n\n".join(state.get("quotes", []))
-    # 构造 LLM 输入内容，可以自定义格式
-    system_prompt = chat_system_promt
-    if quote_text.strip():
-        system_prompt += f"【知识库信息】\n{quote_text}\n\n"
-    system_prompt += "请根据上述信息，严谨、准确地回答用户问题。"
+    quote_text = "".join(state.get("quotes", []))
+
+    system_prompt = chat_system_promt.format(quote=quote_text if quote_text.strip() else "")
+
     print(system_prompt, end="\n")
     # 构造消息列表
     messages = [
@@ -231,7 +303,7 @@ async def chat(state: VAState):
         *state["messages"]
     ]
     # 主 LLM 生成回复
-    result = await llm.ainvoke(messages)
+    result = await llm_chat.ainvoke(messages)
     return {"output": result.content}
 
 
@@ -345,7 +417,7 @@ async def chat_stream(request: ChatRequest):
 # 主程序，测试入口
 async def main():
     # 构造初始消息（用户问题）
-    messages = [HumanMessage(content="介绍一下邱德慧老师")]
+    messages = [HumanMessage(content="你好呀")]
     # 迭代输出模型回复
     async for type, chunk in arun(messages):
         if type == "text":
@@ -356,7 +428,9 @@ async def main():
         #     print(chunk, end="", flush=True)
     print()
 
+
 # 如果作为主程序执行，运行 main 协程
 if __name__ == "__main__":
     import asyncio
+
     asyncio.run(main())
