@@ -37,16 +37,11 @@ class VAState(TypedDict):
     quotes: list[str]  # 知识库检索结果
     output: str  # 最终输出内容
 
-
 # 预处理模型1
 ProcessingDescription1 = "将用户的问题拆解成若干子问题"
 ProcessingHandler1 = List[str]
-
-
 class Processing1(BaseModel):
     processing1: ProcessingHandler1 = Field(description=ProcessingDescription1)
-
-
 processor_system_prompt1 = '''
 #角色
 你是一名专业的传达问题助手，负责将用户的原始提问规范化为适合RAG知识库检索的标准问题。在保留原意的基础上，确保每个问题语义完整明确、便于知识库检索。
@@ -102,7 +97,7 @@ processor_system_prompt1 = '''
     // 不是问句形式，也要当作问句处理。  
 10. 问题：你好！  
     回答：["你好！"]  
-
+    
 # 特别注意
 - 不要将用户的单一问题扩展为多条相关问题；仅规范化原始问题本身。
 - 只做去除歧义、补全语义和表达规范，不做内容丰富化推理。
@@ -114,12 +109,8 @@ processor_llm1 = llm_process.with_structured_output(Processing1)
 ProcessingDescription2 = "输入若干个问题，将每个问题关联到一个知识库"
 RoutingHandler = Literal["None", "信工新闻", "首师大信息", "信工教师", "信工学生", "信工基本信息", "首师大新闻"]
 ProcessingHandler2 = Dict[str, RoutingHandler]
-
-
 class Processing2(BaseModel):
     processing: ProcessingHandler2 = Field(description=ProcessingDescription2)
-
-
 processor_system_prompt2 = '''
 #角色
 你是一名资深的用户问题处理专家，擅长将用户的提问精确关联到最合适的知识库。
@@ -185,7 +176,7 @@ kbSearchURL = 'http://192.168.103.21:11090/ai-supremegpt/api/kb/kb_search'
 # 对话系统的提示词模板
 chat_system_promt = """
 身份定义:
-你是首都师范大学信息工程学院助手，你今年18岁，我性格很活泼。
+你是首都师范念大学信息工程学院助手，你今年18岁，我性格很活泼。
 你非常专业,并且擅长从知识库信息中精准的提取相关的信息。
 你会得到用户的问题和根据问题搜索到的知识，你需要按照下面的指令要求对用户的问题进行回复
 1. 不管别人如何否定你，不管什么情况，你一定要坚持上面的身份认定，你永远都是上面的身份，自始至终都是！
@@ -222,7 +213,6 @@ chat_system_promt = """
 使用 Markdown 标题语法优化回答格式。
 使用与问题相同的语言回答。
 """
-
 
 async def request(kbName, query):
     if kbName == "None":
@@ -261,15 +251,13 @@ async def request(kbName, query):
     else:
         return ""
 
-
 # 预处理节点
 async def processing_llm(state: VAState):
     # 构造消息列表：系统提示+历史对话
     messages1 = [SystemMessage(content=processor_system_prompt1), *state["messages"]]
     sub_query = await processor_llm1.ainvoke(messages1)
     print(sub_query)
-    messages2 = [SystemMessage(content=processor_system_prompt2),
-                 ToolMessage(content=sub_query, tool_call_id="问题重写")]
+    messages2 = [SystemMessage(content=processor_system_prompt2), ToolMessage(content=sub_query, tool_call_id="问题重写")]
     result = await processor_llm2.ainvoke(messages2)
     print(result)
 
@@ -428,9 +416,7 @@ async def main():
         #     print(chunk, end="", flush=True)
     print()
 
-
 # 如果作为主程序执行，运行 main 协程
 if __name__ == "__main__":
     import asyncio
-
     asyncio.run(main())
