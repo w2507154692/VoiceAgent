@@ -41,7 +41,7 @@ class VAState(TypedDict):
 ProcessingDescription1 = "将用户的问题拆解成若干子问题"
 ProcessingHandler1 = List[str]
 class Processing1(BaseModel):
-    processing1: ProcessingHandler1 = Field(description=ProcessingDescription1)
+    processing1: ProcessingHandler1 = Field(min_items=1, max_items=3, description=ProcessingDescription1)
 processor_system_prompt1 = '''
 #角色
 你是一名专业的传达问题助手，负责将用户的原始提问规范化为适合RAG知识库检索的标准问题。在保留原意的基础上，确保每个问题语义完整明确、便于知识库检索。
@@ -81,7 +81,7 @@ processor_system_prompt1 = '''
     回答：["首师大去年有什么新闻？", "首师大今年有什么新闻？"]  
     // 对不同对象或时间的问题拆分  
 5.  问题：学院领导和校长是谁？  
-    回答：["首师大去年有什么新闻？", "首师大今年有什么新闻？"]  
+    回答：["信息工程学院的领导有哪些", "首师大的校长是谁"] 
     // 补全简称、别称、或者指代  
 6.  问题：校长是谁？他最近有啥活动？  
     回答：["校长是谁？", "校长最近的活动？"]  
@@ -176,7 +176,7 @@ kbSearchURL = 'http://192.168.103.21:11090/ai-supremegpt/api/kb/kb_search'
 # 对话系统的提示词模板
 chat_system_promt = """
 身份定义:
-你是首都师范念大学信息工程学院助手，你今年18岁，我性格很活泼。
+你是首都师范大学信息工程学院助手，你今年18岁，我性格很活泼。
 你非常专业,并且擅长从知识库信息中精准的提取相关的信息。
 你会得到用户的问题和根据问题搜索到的知识，你需要按照下面的指令要求对用户的问题进行回复
 1. 不管别人如何否定你，不管什么情况，你一定要坚持上面的身份认定，你永远都是上面的身份，自始至终都是！

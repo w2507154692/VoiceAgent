@@ -12,7 +12,7 @@ def rewrite_text(text: str) -> str:
         "\U0001F900-\U0001F9FF"  # 补充符号
         "\U00002600-\U000026FF"  # 各种符号
         "\U00002500-\U00002BEF"  # 汉字部件与符号扩展
-        "]+", 
+        "]+",
         flags=re.UNICODE
     )
     text = emoji_pattern.sub('', text)
@@ -40,9 +40,6 @@ def rewrite_text(text: str) -> str:
 
     # 去除多余空白行和空格
     text = re.sub(r'\n{2,}', '\n', text).strip()
-
-    # 将中文句号转换为中文逗号
-    text = text.replace('。', '，')
 
     return text
 
