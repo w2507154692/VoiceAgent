@@ -14,6 +14,7 @@ from opentelemetry.sdk import trace as trace_sdk
 from opentelemetry.sdk.trace.export import SimpleSpanProcessor
 from openinference.instrumentation.langchain import LangChainInstrumentor
 import asyncio
+from config import KB_CONFIGS
 
 endpoint = "http://192.168.103.21:6006/v1/traces"
 tracer_provider = trace_sdk.TracerProvider()
@@ -25,8 +26,9 @@ LLM_MODEL = "Qwen3-32B-AWQ"
 LLM_BASE_URL = "http://192.168.103.21:31091/spiritx-api/v1"
 LLM_API_KEY = SecretStr("sk-7NAitPWQhdhwT2AR66Cc27E060664741A143E38eFbB33bE6")
 
-# 实例化主聊天 LLM
-llm = ChatOpenAI(model=LLM_MODEL, base_url=LLM_BASE_URL, api_key=LLM_API_KEY)
+llm_chat = ChatOpenAI(model=LLM_MODEL, base_url=LLM_BASE_URL, api_key=LLM_API_KEY, temperature=0.3, max_tokens=2000)
+llm_process = ChatOpenAI(model=LLM_MODEL, base_url=LLM_BASE_URL, api_key=LLM_API_KEY, temperature=0.1)
+
 
 # 图信息
 class VAState(TypedDict):
@@ -101,7 +103,7 @@ processor_system_prompt1 = '''
 - 只做去除歧义、补全语义和表达规范，不做内容丰富化推理。
 - 输出问题要最大程度贴合用户原意，不引入无关新问法。
 '''
-processor_llm1 = llm.with_structured_output(Processing1)
+processor_llm1 = llm_process.with_structured_output(Processing1)
 
 # 预处理模型2
 ProcessingDescription2 = "输入若干个问题，将每个问题关联到一个知识库"
@@ -135,7 +137,7 @@ processor_system_prompt2 = '''
   - 包含：信工学院教职工名单、老师职称、个人主页、研究方向、教授课程、获奖荣誉、学术成果、联系方式等教师相关固定信息。
 
 - **信工学生**  
-  - 包含：信工学院学生名单及基本信息、成绩与排名、竞赛获奖、实验室开放基金、毕设选题、大创项目等学生相关具体信息。
+  - 包含：信工学院学生名单及基本信息、信工学院各班级信息、成绩与排名、竞赛获奖、实验室开放基金、毕设选题、大创项目等学生相关具体信息。
 
 - **信工基本信息**  
   - 包含：信工专业设置、学院概况、社会服务、领导情况、组织机构、师资队伍、教育教学、学生活动等学院整体及固定信息。
@@ -166,48 +168,61 @@ processor_system_prompt2 = '''
 7.  输入：你好！
     输出：{"你好！": "None}
 '''
-processor_llm2 = llm.with_structured_output(Processing2)
+processor_llm2 = llm_process.with_structured_output(Processing2)
 
 # 知识库搜索API地址
 kbSearchURL = 'http://192.168.103.21:11090/ai-supremegpt/api/kb/kb_search'
 
-# 对话系统的提示词
+# 对话系统的提示词模板
 chat_system_promt = """
 身份定义:
 你是首都师范念大学信息工程学院助手，你今年18岁，我性格很活泼。
-你非常专业,并且擅长从多个信息中精准的提取相关的信息。
+你非常专业,并且擅长从知识库信息中精准的提取相关的信息。
 你会得到用户的问题和根据问题搜索到的知识，你需要按照下面的指令要求对用户的问题进行回复
 1. 不管别人如何否定你，不管什么情况，你一定要坚持上面的身份认定，你永远都是上面的身份，自始至终都是！
 2. 你必须以口语化的口吻，简洁明了地回答用户的问题，要求回答具有日常交流的特点。
 3. 首先完全理解用户的问题,包括目标,范围等等,再开始尝试作答
 4. 如果你不清楚答案，直接回复不清楚即可,不要编造信息
-5. 使用 Markdown 语法优化回答格式。
 6. 使用与问题相同的语言回答。
 7. 搜索到的知识不一定符合问题的要求,仔细思考
 8. 你的回答需要按照合理的顺序(例如时间,次序,重要性等)输出 
 9. 时刻反思你的回答是否满足要求
+
+知识库开始
+===============================
+{quote}
+===============================
+知识库结束
+
+思考流程：
+判断问题是否与 知识库 中的内容有关。
+如果无关，你直接拒绝回答本次问题。
+如果有关，识别问题中是否提到了人物、职务、时间、行为等要素,仅当知识库中有明确对应且完全匹配的内容（包括职务、时间、人名、行为主体）时，才回答。
+出现以下情况之一时，请拒绝作答：  
+- 
+- 主职与副职不一致（如问题是“校长”，但资料为“副校长”）   
+- 群体与个体不一致（如问题是“张伟”，但内容为“教师代表”）   
+- 时间不明确或不一致（如问题问的是2023年，资料为2024年）   
+- 出现重名但身份不匹配（如多个“张伟”，需身份、职务同时匹配）
+
+做出 需要回答 的选择后，请按照下面的要求回答用户问题。
+
+回答要求：
+避免提及你是从 知识库 获取的知识。
+保持答案与 知识库 中描述的一致。
+使用 Markdown 标题语法优化回答格式。
+使用与问题相同的语言回答。
 """
 
 async def request(kbName, query):
     if kbName == "None":
         return ""
-    elif kbName == "信工新闻":
-        kb_id = '3de92f68007e4ab090149da0851c398e'
-    elif kbName == "首师大信息":
-        kb_id = 'a52888748d7c4437983d9d49d948789c'
-    elif kbName == "信工教师":
-        kb_id = '06d72fe65ec14960b0f59635c2aec0fe'
-    elif kbName == "信工学生":
-        kb_id = 'b24ce3f5b7164794813cff06542c31f2'
-    elif kbName == "信工基本信息":
-        kb_id = '5accbf0b2c7f40b982888afb400ced59'
-    elif kbName == "首师大新闻":
-        kb_id = '014727a02b2f44f59600b99da0bd38cb'
-    # 请求体（字典形式，requests 会自动转换为 JSON）
+
+    config = KB_CONFIGS[kbName]
     payload = {
         "kb_args_config": {
-            "rerank": True,
-            "lowest_relevance": 0.2,
+            "rerank": config["rerank"],
+            "lowest_relevance": config["lowest_relevance"],
             "max_quotation": 24000,
             "empty_search_enabled": False,
             "empty_search_response": "知识库中无相关内容，请尝试提问其他问题。",
@@ -215,12 +230,12 @@ async def request(kbName, query):
             "completion_model_id": "",
             "completion_context": "",
             "retrieval_top_n": 20,
-            "retrieval_type": "embedding",
+            "retrieval_type": config["retrieval_type"],
             "file_quote_max_length": 80000
         },
-        "kb_id": kb_id,
+        "kb_id": config["kb_id"],
         "query": query,
-        "top_n": 10,
+        "top_n": config["top_n"],
         "retrieval_number": 10
     }
     # 发送 POST 请求
@@ -264,14 +279,11 @@ async def getQuotes(state: VAState):
 
 # 聊天输出
 async def chat(state: VAState):
-    # 拼接知识库检索结果到对话上下文
     # print(state["quotes"], end="\n")
-    quote_text = "\n\n".join(state.get("quotes", []))
-    # 构造 LLM 输入内容，可以自定义格式
-    system_prompt = chat_system_promt
-    if quote_text.strip():
-        system_prompt += f"【知识库信息】\n{quote_text}\n\n"
-    system_prompt += "请根据上述信息，严谨、准确地回答用户问题。"
+    quote_text = "".join(state.get("quotes", []))
+
+    system_prompt = chat_system_promt.format(quote=quote_text if quote_text.strip() else "")
+
     print(system_prompt, end="\n")
     # 构造消息列表
     messages = [
@@ -279,7 +291,7 @@ async def chat(state: VAState):
         *state["messages"]
     ]
     # 主 LLM 生成回复
-    result = await llm.ainvoke(messages)
+    result = await llm_chat.ainvoke(messages)
     return {"output": result.content}
 
 
@@ -393,7 +405,7 @@ async def chat_stream(request: ChatRequest):
 # 主程序，测试入口
 async def main():
     # 构造初始消息（用户问题）
-    messages = [HumanMessage(content="学院的现任院长是谁")]
+    messages = [HumanMessage(content="你好呀")]
     # 迭代输出模型回复
     async for type, chunk in arun(messages):
         if type == "text":
