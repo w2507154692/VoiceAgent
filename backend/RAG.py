@@ -22,12 +22,14 @@ tracer_provider.add_span_processor(SimpleSpanProcessor(OTLPSpanExporter(endpoint
 LangChainInstrumentor().instrument(tracer_provider=tracer_provider)
 
 # 设置主 LLM 模型
-LLM_MODEL = "Qwen3-32B-AWQ"
+LLM_MODEL_8B = "Qwen3-8B"
+LLM_MODEL_32B = "Qwen3-32B-AWQ"
 LLM_BASE_URL = "http://192.168.103.21:31091/spiritx-api/v1"
 LLM_API_KEY = SecretStr("sk-7NAitPWQhdhwT2AR66Cc27E060664741A143E38eFbB33bE6")
 
-llm_chat = ChatOpenAI(model=LLM_MODEL, base_url=LLM_BASE_URL, api_key=LLM_API_KEY, temperature=0.3, max_tokens=2000)
-llm_process = ChatOpenAI(model=LLM_MODEL, base_url=LLM_BASE_URL, api_key=LLM_API_KEY, temperature=0.1)
+llm_process = ChatOpenAI(model=LLM_MODEL_8B, base_url=LLM_BASE_URL, api_key=LLM_API_KEY, temperature=0.1)
+llm_chat = ChatOpenAI(model=LLM_MODEL_32B, base_url=LLM_BASE_URL, api_key=LLM_API_KEY, temperature=0.3, max_tokens=2000)
+
 
 
 # 图信息
@@ -44,6 +46,7 @@ class Processing1(BaseModel):
     processing1: ProcessingHandler1 = Field(description=ProcessingDescription1)
 processor_system_prompt1 = '''
 #角色
+***nothink***
 你是一名专业的传达问题助手，负责将用户的原始提问规范化为适合RAG知识库检索的标准问题。在保留原意的基础上，确保每个问题语义完整明确、便于知识库检索。
 
 #任务说明
@@ -113,6 +116,7 @@ class Processing2(BaseModel):
     processing: ProcessingHandler2 = Field(description=ProcessingDescription2)
 processor_system_prompt2 = '''
 #角色
+***nothink***    
 你是一名资深的用户问题处理专家，擅长将用户的提问精确关联到最合适的知识库。
 
 #任务说明
@@ -176,6 +180,7 @@ kbSearchURL = 'http://192.168.103.21:11090/ai-supremegpt/api/kb/kb_search'
 # 对话系统的提示词模板
 chat_system_promt = """
 身份定义:
+***nothink***    
 你是首都师范念大学信息工程学院助手，你今年18岁，我性格很活泼。
 你非常专业,并且擅长从知识库信息中精准的提取相关的信息。
 你会得到用户的问题和根据问题搜索到的知识，你需要按照下面的指令要求对用户的问题进行回复
@@ -405,7 +410,7 @@ async def chat_stream(request: ChatRequest):
 # 主程序，测试入口
 async def main():
     # 构造初始消息（用户问题）
-    messages = [HumanMessage(content="你好呀")]
+    messages = [HumanMessage(content="你知道信工的院长是谁吗？最近有什么新闻吗？")]
     # 迭代输出模型回复
     async for type, chunk in arun(messages):
         if type == "text":
