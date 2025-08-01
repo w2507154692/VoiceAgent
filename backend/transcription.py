@@ -41,6 +41,9 @@ def rewrite_text(text: str) -> str:
     # 去除多余空白行和空格
     text = re.sub(r'\n{2,}', '\n', text).strip()
 
+    # 处理"-"项目编号
+    text = text.replace('-', '')
+
     return text
 
 

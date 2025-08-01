@@ -41,7 +41,7 @@ class VAState(TypedDict):
 ProcessingDescription1 = "将用户的问题拆解成若干子问题"
 ProcessingHandler1 = List[str]
 class Processing1(BaseModel):
-    processing1: ProcessingHandler1 = Field(min_items=1, max_items=3, description=ProcessingDescription1)
+    processing1: ProcessingHandler1 = Field(min_items=1, max_items=2, description=ProcessingDescription1)
 processor_system_prompt1 = '''
 #角色
 你是一名专业的传达问题助手，负责将用户的原始提问规范化为适合RAG知识库检索的标准问题。在保留原意的基础上，确保每个问题语义完整明确、便于知识库检索。
@@ -326,7 +326,8 @@ async def arun(messages) -> AsyncGenerator[tuple[str, str], None]:
             if info["langgraph_node"] == "chat":
                 yield ("text", chunk.content)
         elif mode == "updates":
-            yield ("updates", chunk)
+            if "chat" in chunk:
+                yield ("message", chunk["chat"]["output"])
 
 
 class MessageItem(BaseModel):
