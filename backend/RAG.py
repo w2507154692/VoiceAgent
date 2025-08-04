@@ -229,13 +229,13 @@ async def request(kbName, query):
             "problem_completion": False,
             "completion_model_id": "",
             "completion_context": "",
-            "retrieval_top_n": 20,
+            "retrieval_top_n": config["retrieval_top_n"],
             "retrieval_type": config["retrieval_type"],
             "file_quote_max_length": 80000
         },
         "kb_id": config["kb_id"],
         "query": query,
-        "top_n": config["top_n"],
+        "top_n": 5,
         "retrieval_number": 10
     }
     # 发送 POST 请求
@@ -406,7 +406,7 @@ async def chat_stream(request: ChatRequest):
 # 主程序，测试入口
 async def main():
     # 构造初始消息（用户问题）
-    messages = [HumanMessage(content="你好呀")]
+    messages = [HumanMessage(content="首师大有几个校区 ")]
     # 迭代输出模型回复
     async for type, chunk in arun(messages):
         if type == "text":
