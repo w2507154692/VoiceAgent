@@ -87,7 +87,7 @@ class SimpleAgent(Agent):
     # 构造函数
     def __init__(self):
         super().__init__(
-            instructions=INSTRUCTIONS,
+            istructions=INSTRUCTIONS,
         )
         self.messages = []
         self.last_interaction_time = time.time()
