@@ -214,7 +214,8 @@ async def request(kbName, query):
             "problem_completion": False,
             "completion_model_id": "",
             "completion_context": "",
-            "retrieval_top_n": config["retrieval_top_n"],
+            # "retrieval_top_n": config["retrieval_top_n"],
+            "retrieval_top_n": 20,
             "retrieval_type": config["retrieval_type"],
             "file_quote_max_length": 80000
         },
@@ -231,7 +232,7 @@ async def request(kbName, query):
         data = response.json()
         quotes = [node["quote_text"] for node in data.get("data", {}).get("nodes", [])]
         quotes_str = "".join(quotes)
-        print([quotes_str])
+        # print([quotes_str])
         return quotes_str
     else:
         return ""
@@ -242,11 +243,11 @@ async def processing_llm(state: VAState):
     # 构造消息列表：系统提示+历史对话
     messages1 = [SystemMessage(content=processor_system_prompt1), *state["messages"]]
     sub_query = await processor_llm1.ainvoke(messages1)
-    print(sub_query)
+    # print(sub_query)
     messages2 = [SystemMessage(content=processor_system_prompt2),
                  ToolMessage(content=sub_query, tool_call_id="问题重写")]
     result = await processor_llm2.ainvoke(messages2)
-    print(result)
+    # print(result)
 
     return {"processed": result.processing}
 
@@ -271,7 +272,7 @@ async def chat(state: VAState):
 
     system_prompt = chat_system_promt.format(quote=quote_text if quote_text.strip() else "")
 
-    print(system_prompt, end="\n")
+    # print(system_prompt, end="\n")
     # 构造消息列表
     messages = [
         SystemMessage(content=system_prompt),
@@ -301,7 +302,8 @@ async def collect_data(state: VAState):
         "quotes": state["quotes"],
         "answer": state["output"]
     }
-    df = pd.concat([df, pd.DataFrame(new_info)], ignore_index=True)
+    print(new_info)
+    df = pd.concat([df, pd.DataFrame([new_info])], ignore_index=True)
 
 # 构造 Langgraph
 from langgraph.graph import StateGraph, START, END
@@ -324,10 +326,18 @@ def save_to_xlsx(df, filename, height):
     expanded = []
     for _, row in df.iterrows():
         for i in range(height):
+            # 安全地获取 processed 的值
+            processed_0 = row["processed"][0] if len(row["processed"]) > 0 else ""
+            processed_1 = row["processed"][1] if len(row["processed"]) > 1 else ""
+
+            # 安全地获取 quotes 的值
+            quotes_0 = row["quotes"][0] if len(row["quotes"]) > 0 else ""
+            quotes_1 = row["quotes"][1] if len(row["quotes"]) > 1 else ""
+
             if i == 0:
-                expanded.append([row["number"], row["query"], row["processed"][0], row["quotes"][0], row["answer"]])
+                expanded.append([row["number"], row["query"], processed_0, quotes_0, row["answer"]])
             elif i == height // 2:
-                expanded.append(["", "", row["processed"][1], row["quotes"][1], ""])
+                expanded.append(["", "", processed_1, quotes_1, ""])
             else:
                 expanded.append(["", "", "", "", ""])
     pd.DataFrame(
@@ -382,6 +392,7 @@ def save_to_xlsx(df, filename, height):
     ws.column_dimensions["E"].width = 64
 
     wb.save(filename)
+    print("已保存。")
 
 
 # 定义异步生成器，驱动整个对话流程
@@ -446,7 +457,7 @@ async def chat_stream(request: ChatRequest):
     contextCount = int(request.config["contextCount"])  # 获取需要保存上下文的最大个数
     contextTime = int(request.config["contextTime"])  # 获取需要保存上下文的最大时间
     current_time = request.history[-2].timestamp
-    print(request)
+    # print(request)
 
     messages = []
 
