@@ -381,7 +381,7 @@ def save_to_xlsx(df, filename, height):
 
     for row in ws.iter_rows():
         for cell in row:
-            cell.alignment = Alignment(horizontal="center", vertical="center")
+            cell.alignment = Alignment(wrap_text=True, vertical='center', horizontal='center')
 
     for i in range(2, 2 + df.shape[0] * height):
         ws.row_dimensions[i].height = 26
