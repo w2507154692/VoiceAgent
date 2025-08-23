@@ -40,5 +40,12 @@ KB_CONFIGS = {
         "rerank": True,
         "lowest_relevance": 0.3,
         "retrieval_top_n": 60
+    },
+    "规章制度": {
+        "kb_id": "0107840b196c408ab3ee56347226ebc7",
+        "retrieval_type": "embedding",
+        "rerank": True,
+        "lowest_relevance": 0.2,
+        "retrieval_top_n": 20
     }
 }

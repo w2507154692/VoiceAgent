@@ -18,10 +18,10 @@ import pandas as pd
 import openpyxl
 from openpyxl.styles import Alignment, Font, PatternFill
 
-endpoint = "http://192.168.103.21:6006/v1/traces"
-tracer_provider = trace_sdk.TracerProvider()
-tracer_provider.add_span_processor(SimpleSpanProcessor(OTLPSpanExporter(endpoint)))
-LangChainInstrumentor().instrument(tracer_provider=tracer_provider)
+# endpoint = "http://192.168.103.21:6006/v1/traces"
+# tracer_provider = trace_sdk.TracerProvider()
+# tracer_provider.add_span_processor(SimpleSpanProcessor(OTLPSpanExporter(endpoint)))
+# LangChainInstrumentor().instrument(tracer_provider=tracer_provider)
 
 # 存储每条测试问题及对应的预处理结果、知识库检索结果和回答
 df = pd.DataFrame(columns=["number", "query", "processed", "quotes", "answer"])
@@ -91,7 +91,7 @@ processor_llm1 = llm_process.with_structured_output(Processing1)
 
 # 预处理模型2
 ProcessingDescription2 = "输入若干个问题，将每个问题关联到一个知识库"
-RoutingHandler = Literal["None", "信工新闻", "首师大信息", "信工教师", "信工学生", "信工基本信息", "首师大新闻"]
+RoutingHandler = Literal["None", "信工新闻", "首师大信息", "信工教师", "信工学生", "信工基本信息", "首师大新闻", "规章制度"]
 ProcessingHandler2 = Dict[str, RoutingHandler]
 
 
@@ -132,6 +132,9 @@ processor_system_prompt2 = '''
 
 - **首师大新闻**  
   - 包含：首师大新闻汇总、各组织机构会议信息、校级活动等首师大相关最新动态。
+  
+- **规章制度**
+  - 包含：首都师范大学学籍与学业管理核心规章、学位授予与毕业标准、成绩与学分体系、专业选择流动、考试规定、推免深造、专业培养方案、课程安排等规章制度信息。
 
 - **None**  
   - 不属于以上任何知识库，或与首都师范大学、信息工程学院无关的问题。
@@ -149,7 +152,9 @@ processor_system_prompt2 = '''
     输出：{"23届有哪些学生竞赛获奖了？": "信工学生"}
 4.  输入：信工学院对外有哪些合作交流项目？首师大最近发了哪些通知？
     输出：{"信工学院对外有哪些合作交流项目？": "信工基本信息", "首师大最近发了哪些通知？": "首师大新闻"}
-5.  输入：你好！
+5.  输入：授予首都师范大学学士学位的基本条件是什么？学生对成绩有异议，申请复核的时限是多久？
+    输出：{"授予首都师范大学学士学位的基本条件是什么？": "规章制度", "学生对成绩有异议，申请复核的时限是多久？": "规章制度"}
+6.  输入：你好！
     输出：{"你好！": "None"}
 '''
 processor_llm2 = llm_process.with_structured_output(Processing2)
@@ -381,7 +386,7 @@ def save_to_xlsx(df, filename, height):
 
     for row in ws.iter_rows():
         for cell in row:
-            cell.alignment = Alignment(horizontal="center", vertical="center")
+            cell.alignment = Alignment(wrap_text=True, horizontal="center", vertical="center")
 
     for i in range(2, 2 + df.shape[0] * height):
         ws.row_dimensions[i].height = 26
