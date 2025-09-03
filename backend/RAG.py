@@ -14,6 +14,7 @@ from opentelemetry.sdk import trace as trace_sdk
 from opentelemetry.sdk.trace.export import SimpleSpanProcessor
 from openinference.instrumentation.langchain import LangChainInstrumentor
 import asyncio
+import datetime
 from config import KB_CONFIGS
 
 endpoint = "http://192.168.103.21:6006/v1/traces"
@@ -29,6 +30,11 @@ LLM_API_KEY = SecretStr("sk-7NAitPWQhdhwT2AR66Cc27E060664741A143E38eFbB33bE6")
 llm_chat = ChatOpenAI(model=LLM_MODEL, base_url=LLM_BASE_URL, api_key=LLM_API_KEY, temperature=0.3, max_tokens=2000)
 llm_process = ChatOpenAI(model=LLM_MODEL, base_url=LLM_BASE_URL, api_key=LLM_API_KEY, temperature=0.1)
 
+# 获取当前系统时间
+def get_current_date():
+    current_time = datetime.datetime.now()
+    current_date = current_time.strftime("%Y年%m月%d日")
+    return current_date
 
 # 图信息
 class VAState(TypedDict):
@@ -75,7 +81,7 @@ processor_system_prompt1 = '''
 - 不要将用户的单一问题扩展为多条相关问题；仅规范化原始问题本身。
 - 只做去除歧义、补全语义和表达规范，不做内容丰富化推理。
 - 输出问题要最大程度贴合用户原意，不引入无关新问法。
-- 涉及年份的问题要考虑清楚，今年为2025年。
+- 涉及年份的问题要考虑清楚，今天日期为：{current_date}。
 '''
 processor_llm1 = llm_process.with_structured_output(Processing1)
 
@@ -162,6 +168,7 @@ chat_system_promt = """
 7. 搜索到的知识不一定符合问题的要求,仔细思考
 8. 你的回答需要按照合理的顺序(例如时间,次序,重要性等)输出 
 9. 时刻反思你的回答是否满足要求
+10. 注意当前时间是{current_date}，回答中涉及时间相关的内容要基于这个时间点。
 
 知识库开始
 ===============================
@@ -229,7 +236,7 @@ async def request(kbName, query):
 # 预处理节点
 async def processing_llm(state: VAState):
     # 构造消息列表：系统提示+历史对话
-    messages1 = [SystemMessage(content=processor_system_prompt1), *state["messages"]]
+    messages1 = [SystemMessage(content=processor_system_prompt1.format(current_date=get_current_date())), *state["messages"]]
     sub_query = await processor_llm1.ainvoke(messages1)
     print(sub_query)
     messages2 = [SystemMessage(content=processor_system_prompt2), ToolMessage(content=sub_query, tool_call_id="问题重写")]
@@ -256,9 +263,7 @@ async def getQuotes(state: VAState):
 async def chat(state: VAState):
     # print(state["quotes"], end="\n")
     quote_text = "".join(state.get("quotes", []))
-
-    system_prompt = chat_system_promt.format(quote=quote_text if quote_text.strip() else "")
-
+    system_prompt = chat_system_promt.format(current_date=get_current_date(), quote=quote_text if quote_text.strip() else "")
     print(system_prompt, end="\n")
     # 构造消息列表
     messages = [

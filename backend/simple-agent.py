@@ -85,12 +85,13 @@ TURN_FAST_REPLY = """根据用户的输入,从下面的文本中选择一个最�
 # 定义 SimpleAgent 智能体类（继承自 Agent）
 class SimpleAgent(Agent):
     # 构造函数
-    def __init__(self):
+    def __init__(self, room:rtc.Room):
         super().__init__(
             instructions=INSTRUCTIONS,
         )
         self.messages = []
         self.last_interaction_time = time.time()
+        self.room = room
 
     # async：异步函数
     # 进入会话时发出自我介绍
@@ -113,14 +114,40 @@ class SimpleAgent(Agent):
             self.messages.clear()
 
         user_input = new_message.text_content
+        user_message_id = str(uuid.uuid4())  # 生成唯一ID
         self.messages.append(HumanMessage(content=user_input))
         self.last_interaction_time = time.time()  # 更新交互时间
         self.session.say('好的,请稍等')
 
+        # 👉 向前端发送用户消息事件
+        await self.room.local_participant.publish_data(
+            json.dumps({
+                "event": "user_message_start",
+                "message_id": user_message_id,
+                "text": user_input,
+                "timestamp": current_time
+            }),
+            topic="agent_events"
+        )
+
     # LLM 节点
     async def llm_node(self, chat_ctx, tools, model_settings):
+        ai_message_id = str(uuid.uuid4())  # 生成AI回复的唯一ID
+        first_token = True
         async for (type, text) in arun(self.messages):
             if type == "text":
+                if first_token:
+                    # 👉 第一次生成内容时，通知前端AI开始回复
+                    await self.room.local_participant.publish_data(
+                        json.dumps({
+                            "event": "ai_message_start",
+                            "message_id": ai_message_id,
+                            "timestamp": time.time()
+                        }),
+                        topic="agent_events"
+                    )
+                    first_token = False
+
                 yield text
             elif type == "message":
                 self.messages.append(AIMessage(content=text))
@@ -184,7 +211,7 @@ async def entrypoint(ctx: JobContext):
 
     # 启动会话，传入自定义智能体，设置输入输出选项，启用实时转录；然后连接房间
     await session.start(
-        agent=SimpleAgent(),
+        agent=SimpleAgent(ctx.room),
         room=ctx.room,
         room_input_options=RoomInputOptions(
         ),
