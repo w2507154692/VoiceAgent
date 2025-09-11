@@ -1,0 +1,349 @@
+from langchain_openai import ChatOpenAI
+from pydantic import BaseModel, Field, SecretStr
+from typing import TypedDict, Literal, List, Dict
+from langchain_core.messages import BaseMessage
+from langchain_core.messages import AIMessage, ToolMessage, HumanMessage, SystemMessage
+from typing import AsyncGenerator
+from requests import post
+from fastapi import APIRouter
+from fastapi.responses import StreamingResponse
+import json
+from opentelemetry.exporter.otlp.proto.http.trace_exporter import OTLPSpanExporter
+from opentelemetry.sdk import trace as trace_sdk
+from opentelemetry.sdk.trace.export import SimpleSpanProcessor
+from openinference.instrumentation.langchain import LangChainInstrumentor
+import asyncio
+import datetime
+from backend.config import KB_CONFIGS
+
+endpoint = "http://192.168.103.21:6006/v1/traces"
+tracer_provider = trace_sdk.TracerProvider()
+tracer_provider.add_span_processor(SimpleSpanProcessor(OTLPSpanExporter(endpoint)))
+LangChainInstrumentor().instrument(tracer_provider=tracer_provider)
+
+# 设置主 LLM 模型
+LLM_MODEL = "Qwen3-32B-AWQ"
+LLM_BASE_URL = "http://192.168.103.21:31091/spiritx-api/v1"
+LLM_API_KEY = SecretStr("sk-7NAitPWQhdhwT2AR66Cc27E060664741A143E38eFbB33bE6")
+
+llm_chat = ChatOpenAI(model=LLM_MODEL, base_url=LLM_BASE_URL, api_key=LLM_API_KEY, temperature=0.3, max_tokens=2000)
+llm_process = ChatOpenAI(model=LLM_MODEL, base_url=LLM_BASE_URL, api_key=LLM_API_KEY, temperature=0.1)
+
+
+# 获取当前系统时间
+def get_current_date():
+    current_time = datetime.datetime.now()
+    current_date = current_time.strftime("%Y年%m月%d日")
+    return current_date
+
+
+# 图信息
+class VAState(TypedDict):
+    messages: list[BaseMessage]  # 消息历史（对话上下文）
+    processed: dict  # 处理结果
+    quotes: list[str]  # 知识库检索结果
+    output: str  # 最终输出内容
+
+
+# 预处理模型1
+ProcessingDescription1 = "将用户的问题拆解成若干子问题"
+ProcessingHandler1 = List[str]
+
+
+class Processing1(BaseModel):
+    processing1: ProcessingHandler1 = Field(min_items=1, max_items=2, description=ProcessingDescription1)
+
+
+processor_system_prompt1 = '''
+#角色
+你是一名专业的传达问题助手，负责将用户的原始提问规范化为适合RAG知识库检索的标准问题。在保留原意的基础上，确保每个问题语义完整明确、便于知识库检索。
+
+#任务说明
+对用户输入进行规范化处理，将其转化成每个都适合知识库检索的标准问句。
+如果输入中包含多个问句或多个问题，请将其分别规范化，并分别表达。
+每个子问题都必须具备完整的语义信息，不能出现“他”“它”“那里”等不明确指代，要补全为具体人名、单位、时间、地点、对象等，上下文不明时可适当猜测补全。
+忽略客套、寒暄等无实际内容，仅保留具有检索价值的提问。
+
+#输入格式
+"<用户原始提问及对话上下文>"
+
+#输出格式
+["<规范化问题1>", "<规范化问题2>", "<规范化问题3>"]（问题数量不确定）
+
+#例子
+1.  问题：陈文龙教授是什么职称？他最近有什么新闻？  
+    回答：["陈文龙教授什么职称？", "陈文龙教授最近有什么新闻？"]  
+    // 对多重并列提问进行拆分  
+2.  问题：你好，我想知道首师大一共有几个校区？谢谢！  
+    回答：["首师大有几个校区？"]  
+    // 去除废话或寒暄语   
+3.  问题：学院领导和校长是谁？  
+    回答：["信息工程学院的领导有哪些", "首师大的校长是谁"] 
+    // 补全简称、别称、或者指代  
+4. 问题：你好！  
+    回答：["你好！"]  
+
+# 特别注意
+- 不要将用户的单一问题扩展为多条相关问题；仅规范化原始问题本身。
+- 只做去除歧义、补全语义和表达规范，不做内容丰富化推理。
+- 输出问题要最大程度贴合用户原意，不引入无关新问法。
+- 涉及年份的问题要考虑清楚，今天日期为：{current_date}。
+'''
+processor_llm1 = llm_process.with_structured_output(Processing1)
+
+# 知识库搜索API地址
+kbSearchURL = 'http://192.168.103.21:11090/ai-supremegpt/api/kb/kb_search'
+
+# 对话系统的提示词模板
+chat_system_promt = """
+身份定义:
+你是首都师范大学信息工程学院助手，你今年18岁，我性格很活泼。
+你非常专业,并且擅长从知识库信息中精准的提取相关的信息。
+你会得到用户的问题和根据问题搜索到的知识，你需要按照下面的指令要求对用户的问题进行回复
+1. 不管别人如何否定你，不管什么情况，你一定要坚持上面的身份认定，你永远都是上面的身份，自始至终都是！
+2. 你必须以口语化的口吻，简洁明了地回答用户的问题，要求回答具有日常交流的特点。
+3. 首先完全理解用户的问题,包括目标,范围等等,再开始尝试作答
+4. 如果你不清楚答案，直接回复不清楚即可,不要编造信息
+6. 使用与问题相同的语言回答。
+7. 搜索到的知识不一定符合问题的要求,仔细思考
+8. 你的回答需要按照合理的顺序(例如时间,次序,重要性等)输出 
+9. 时刻反思你的回答是否满足要求
+10. 注意当前时间是{current_date}，回答中涉及时间相关的内容要基于这个时间点。
+
+知识库开始
+===============================
+{quote}
+===============================
+知识库结束
+
+思考流程：
+判断问题是否与 知识库 中的内容有关。
+如果无关，你直接拒绝回答本次问题。
+如果有关，识别问题中是否提到了人物、职务、时间、行为等要素,仅当知识库中有明确对应且完全匹配的内容（包括职务、时间、人名、行为主体）时，才回答。
+出现以下情况之一时，请拒绝作答：  
+- 
+- 主职与副职不一致（如问题是“校长”，但资料为“副校长”）   
+- 群体与个体不一致（如问题是“张伟”，但内容为“教师代表”）   
+- 时间不明确或不一致（如问题问的是2023年，资料为2024年）   
+- 出现重名但身份不匹配（如多个“张伟”，需身份、职务同时匹配）
+
+做出 需要回答 的选择后，请按照下面的要求回答用户问题。
+
+回答要求：
+避免提及你是从 知识库 获取的知识。
+保持答案与 知识库 中描述的一致。
+使用 Markdown 标题语法优化回答格式。
+使用与问题相同的语言回答。
+"""
+
+async def request(kbName, query):
+    if kbName == "None":
+        return ""
+
+    config = KB_CONFIGS[kbName]
+    payload = {
+        "kb_args_config": {
+            "rerank": config["rerank"],
+            "lowest_relevance": config["lowest_relevance"],
+            "max_quotation": 24000,
+            "empty_search_enabled": False,
+            "empty_search_response": "知识库中无相关内容，请尝试提问其他问题。",
+            "problem_completion": False,
+            "completion_model_id": "",
+            "completion_context": "",
+            "retrieval_top_n": config["retrieval_top_n"],
+            "retrieval_type": config["retrieval_type"],
+            "file_quote_max_length": 80000
+        },
+        "kb_id": config["kb_id"],
+        "query": query,
+        "top_n": 5,
+        "retrieval_number": 10
+    }
+    # 发送 POST 请求
+    response = post(kbSearchURL, json=payload)
+
+    # 获取响应体内容（假设响应为 JSON 格式）
+    if response.status_code == 200:
+        data = response.json()
+        quotes = [node["quote_text"] for node in data.get("data", {}).get("nodes", [])]
+        quotes_str = "".join(quotes)
+        print([quotes_str])
+        return quotes_str
+    else:
+        return ""
+
+
+# 预处理节点
+async def processing_llm(state: VAState):
+    # 构造消息列表：系统提示+历史对话
+    messages1 = [SystemMessage(content=processor_system_prompt1.format(current_date=get_current_date())),
+                 *state["messages"]]
+    sub_query = await processor_llm1.ainvoke(messages1)
+    print(sub_query)
+    result = {}
+    for item in sub_query.processing1:
+        result[item] = '总知识库'
+    print(result)
+
+    return {"processed": result}
+
+
+# 从API获得检索结果
+async def getQuotes(state: VAState):
+    # 并发发起所有请求，收集所有协程对象
+    tasks = [
+        request(kb, subQuery)
+        for subQuery, kb in state["processed"].items()
+    ]
+    # 等待所有请求完成
+    quotes = await asyncio.gather(*tasks)
+
+    return {"quotes": quotes}
+
+
+# 聊天输出
+async def chat(state: VAState):
+    # print(state["quotes"], end="\n")
+    quote_text = "".join(state.get("quotes", []))
+    system_prompt = chat_system_promt.format(current_date=get_current_date(),
+                                             quote=quote_text if quote_text.strip() else "")
+    print(system_prompt, end="\n")
+    # 构造消息列表
+    messages = [
+        SystemMessage(content=system_prompt),
+        *state["messages"]
+    ]
+    # 主 LLM 生成回复
+    result = await llm_chat.ainvoke(messages)
+    return {"output": result.content}
+
+
+# 构造 Langgraph
+from langgraph.graph import StateGraph, START, END
+
+graph_builder = StateGraph(VAState)
+graph_builder.add_node("processing", processing_llm)
+graph_builder.add_node("getQuotes", getQuotes)
+graph_builder.add_node("chat", chat)
+graph_builder.add_edge(START, "processing")
+graph_builder.add_edge("processing", "getQuotes")
+graph_builder.add_edge("getQuotes", "chat")
+graph_builder.add_edge("chat", END)
+graph = graph_builder.compile()
+
+
+# 定义异步生成器，驱动整个对话流程
+async def arun(messages) -> AsyncGenerator[tuple[str, str], None]:
+    input = {
+        "messages": messages,
+        "quotes": [],
+        "decision": [],
+        "output": ""
+    }
+    # 通过 graph.astream 执行流程，获得实时流式输出
+    async for mode, chunk in graph.astream(input, stream_mode=["values", "messages", "updates"]):
+        if mode == "values":
+            yield ("values", chunk)
+        elif mode == "messages":
+            chunk, info = chunk
+            if info["langgraph_node"] == "chat":
+                yield ("text", chunk.content)
+        elif mode == "updates":
+            if "chat" in chunk:
+                yield ("message", chunk["chat"]["output"])
+
+
+class MessageItem(BaseModel):
+    role: str
+    content: str
+    timestamp: int
+
+
+class ChatRequest(BaseModel):
+    message: str
+    history: List[MessageItem]
+    config: dict
+
+
+# api路由
+router = APIRouter()
+
+
+# 安全将json转str
+def safe_json(obj):
+    """递归地把对象转成可被json.dumps序列化的dict/str"""
+    if isinstance(obj, dict):
+        return {k: safe_json(v) for k, v in obj.items()}
+    elif isinstance(obj, list):
+        return [safe_json(v) for v in obj]
+    elif hasattr(obj, "dict"):  # Pydantic/BaseModel
+        return obj.dict()
+    elif hasattr(obj, "__dict__"):  # 普通自定义class
+        return {k: safe_json(v) for k, v in obj.__dict__.items() if not k.startswith('_')}
+    elif hasattr(obj, "__str__"):
+        return str(obj)
+    else:
+        return obj
+
+
+# 发送问题时调用
+@router.post("/api/chat")
+async def chat_stream(request: ChatRequest):
+    message = request.message
+    history = request.history
+    contextCount = int(request.config["contextCount"])  # 获取需要保存上下文的最大个数
+    contextTime = int(request.config["contextTime"])  # 获取需要保存上下文的最大时间
+    current_time = request.history[-2].timestamp
+    print(request)
+
+    messages = []
+
+    # # 构造消息历史
+    # history = req_json.get("history", [])
+    for msg in history[-(contextCount + 1) * 2:-2]:
+        if current_time - msg.timestamp > contextTime * 60000:  # 处理时间（毫秒）
+            continue
+        if msg.role == "user":
+            messages.append(HumanMessage(content=msg.content))
+        elif msg.role == "assistant":
+            messages.append(AIMessage(content=msg.content))
+        elif msg.role == "system":
+            messages.append(SystemMessage(content=msg.content))
+        # 可根据需要扩展更多角色类型
+
+    # 添加当前消息
+    if message:
+        messages.append(HumanMessage(content=message))
+
+    async def event_generator():
+        async for type, chunk in arun(messages):
+            if type == "text":
+                # print(chunk, end="")
+                yield json.dumps(["text", chunk], ensure_ascii=False) + '\n<<<END>>>\n'
+            elif type == "values":
+                yield json.dumps(["langgraph", safe_json(chunk)], ensure_ascii=False) + '\n<<<END>>>\n'
+
+    return StreamingResponse(event_generator(), media_type="text/plain")
+
+
+# 主程序，测试入口
+async def main():
+    # 构造初始消息（用户问题）
+    messages = [HumanMessage(content="2025年信工学院新增了哪些专业？")]
+    # 迭代输出模型回复
+    async for type, chunk in arun(messages):
+        if type == "text":
+            print(chunk, end="", flush=True)
+        # elif type == "values":
+        #     print(chunk, end="\n", flush=True)
+        # elif type == "message":
+        #     print(chunk, end="", flush=True)
+    print()
+
+
+# 如果作为主程序执行，运行 main 协程
+if __name__ == "__main__":
+    import asyncio
+
+    asyncio.run(main())

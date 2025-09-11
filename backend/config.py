@@ -47,5 +47,12 @@ KB_CONFIGS = {
         "rerank": True,
         "lowest_relevance": 0.2,
         "retrieval_top_n": 20
+    },
+    "总知识库": {
+        "kb_id": "9a10d5b840dc458e926834005f99460e",
+        "retrieval_type": "embedding",
+        "rerank": True,
+        "lowest_relevance": 0.2,
+        "retrieval_top_n": 20
     }
 }
