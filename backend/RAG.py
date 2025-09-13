@@ -300,12 +300,15 @@ async def arun(messages) -> AsyncGenerator[tuple[str, str], None]:
     # 通过 graph.astream 执行流程，获得实时流式输出
     async for mode, chunk in graph.astream(input, stream_mode=["values", "messages", "updates"]):
         if mode == "values":
-            yield ("values", chunk)
+            print(chunk)
+            if chunk['output'] != '':
+                yield ("values", chunk)
         elif mode == "messages":
             chunk, info = chunk
             if info["langgraph_node"] == "chat":
                 yield ("text", chunk.content)
         elif mode == "updates":
+            print(chunk)
             if "chat" in chunk:
                 yield ("message", chunk["chat"]["output"])
 
@@ -386,7 +389,7 @@ async def chat_stream(request: ChatRequest):
 # 主程序，测试入口
 async def main():
     # 构造初始消息（用户问题）
-    messages = [HumanMessage(content="学院最近的新闻")]
+    messages = [HumanMessage(content="介绍一下邱德慧老师")]
     # 迭代输出模型回复
     async for type, chunk in arun(messages):
         if type == "text":

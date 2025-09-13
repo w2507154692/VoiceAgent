@@ -4,7 +4,7 @@ KB_CONFIGS = {
         "retrieval_type": "bm25",
         "rerank": True,
         "lowest_relevance": 0.2,
-        "retrieval_top_n": 100
+        "retrieval_top_n": 20
     },
     "首师大信息": {
         "kb_id": "a52888748d7c4437983d9d49d948789c",
@@ -18,7 +18,7 @@ KB_CONFIGS = {
         "retrieval_type": "hybrid",
         "rerank": True,
         "lowest_relevance": 0.2,
-        "retrieval_top_n": 300
+        "retrieval_top_n": 20
     },
     "信工学生": {
         "kb_id": "b24ce3f5b7164794813cff06542c31f2",
